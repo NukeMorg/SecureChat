@@ -141,7 +141,11 @@ public partial class MainViewModel : ObservableObject
     public async Task OnWindowClosingAsync()
     {
         Log.Information("Closing MainWindow userId={UserId}", _clientId);
-        await _network.DisconnectAsync(logout: true);
+        if (!_network.IsConnected) return; // сессия уже завершена (например, смена аккаунта)
+        // «Запомнить меня»: сессия сохраняется — автологин по сохранённому JWT
+        // при следующем запуске (Hello-рукопожатие). Без него — отзыв сессии на сервере.
+        bool rememberMe = ConfigService.ReadSavedCredentials()?.RememberMe == true;
+        await _network.DisconnectAsync(logout: !rememberMe);
     }
 
     // ---------- Инициализация списка чатов и подписки на сеть ----------
@@ -399,7 +403,8 @@ public partial class MainViewModel : ObservableObject
         ConfigService.ClearAutoLoginState();
         var app = (App)Application.Current;
         app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        app.MainWindow?.Hide();
+        var oldMain = app.MainWindow;
+        oldMain?.Hide();
 
         try
         {
@@ -414,7 +419,7 @@ public partial class MainViewModel : ObservableObject
                     loginWindow.AuthenticatedUserRole, loginWindow.Network);
                 Application.Current.MainWindow = nextMain;
                 nextMain.Show();
-                app.MainWindow?.Close();
+                oldMain?.Close(); // закрыть именно старое (скрытое) окно — MainWindow уже переприсвоен
                 app.ShutdownMode = ShutdownMode.OnMainWindowClose;
             }
             else
@@ -1567,6 +1572,59 @@ public partial class MainViewModel : ObservableObject
         catch (Exception ex)
         {
             Log.Error(ex, "Word export failed");
+            _dialogs.ShowError($"Ошибка экспорта: {ex.Message}", "Ошибка");
+        }
+    }
+
+    /// <summary>Экспорт текущего чата в текстовый файл (.txt).</summary>
+    [RelayCommand]
+    private void ExportText()
+    {
+        var rows = CollectCurrentChatRows();
+        if (rows == null)
+        {
+            _dialogs.ShowInfo("Выберите чат для экспорта.", "Экспорт");
+            return;
+        }
+
+        string? fileName = _dialogs.PickSaveFile("Экспорт в текстовый файл", "Текстовый файл (*.txt)|*.txt",
+            PathSanitizer.SanitizeFileName($"chat-{DateTime.Now:yyyyMMdd-HHmm}", "chat") + ".txt");
+        if (fileName == null) return;
+
+        try
+        {
+            var stats = ChatAggregator.Aggregate(rows);
+            new TextStatsRenderer().Render(stats, fileName);
+            Log.Information("Chat exported to text file {File} rows={Count}", fileName, stats.TotalMessages);
+            _dialogs.ShowInfo($"Экспорт выполнен: {stats.TotalMessages:N0} сообщений.\n{fileName}", "Экспорт");
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Text file export failed");
+            _dialogs.ShowError($"Ошибка экспорта: {ex.Message}", "Ошибка");
+        }
+    }
+
+    /// <summary>Красивый вывод статистики и сообщений текущего чата в консоль.</summary>
+    [RelayCommand]
+    private void ExportConsole()
+    {
+        var rows = CollectCurrentChatRows();
+        if (rows == null)
+        {
+            _dialogs.ShowInfo("Выберите чат для экспорта.", "Экспорт");
+            return;
+        }
+
+        try
+        {
+            var stats = ChatAggregator.Aggregate(rows);
+            ConsoleOutput.Show(TextStatsRenderer.BuildReport(stats));
+            Log.Information("Chat printed to console rows={Count}", stats.TotalMessages);
+        }
+        catch (Exception ex)
+        {
+            Log.Error(ex, "Console export failed");
             _dialogs.ShowError($"Ошибка экспорта: {ex.Message}", "Ошибка");
         }
     }

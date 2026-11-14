@@ -57,6 +57,8 @@
   <data name="MiAddMember" xml:space="preserve"><value>Добавить участника...</value></data>
   <data name="MiRemoveMember" xml:space="preserve"><value>Удалить участника...</value></data>
   <data name="MiRefreshChannels" xml:space="preserve"><value>Обновить список</value></data>
+  <data name="MiText" xml:space="preserve"><value>Текущий чат в текстовый файл...</value></data>
+  <data name="MiConsole" xml:space="preserve"><value>Текущий чат в консоль...</value></data>
   <data name="MiExcel" xml:space="preserve"><value>Текущий чат в Excel...</value></data>
   <data name="MiWord" xml:space="preserve"><value>Текущий чат в Word...</value></data>
   <data name="MiAbout" xml:space="preserve"><value>О программе</value></data>

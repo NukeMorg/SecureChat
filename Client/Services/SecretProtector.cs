@@ -24,7 +24,7 @@ public static class SecretProtector
     public static bool IsProtected(string value) =>
         value.StartsWith(Prefix, StringComparison.Ordinal);
 
-    /// <summary>Расшифровка; открытые (легаси) значения возвращаются как есть.</summary>
+    /// <summary>Расшифровка; открытые значения возвращаются как есть.</summary>
     public static string? Unprotect(string value)
     {
         try

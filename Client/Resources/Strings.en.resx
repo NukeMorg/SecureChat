@@ -57,6 +57,8 @@
   <data name="MiAddMember" xml:space="preserve"><value>Add member...</value></data>
   <data name="MiRemoveMember" xml:space="preserve"><value>Remove member...</value></data>
   <data name="MiRefreshChannels" xml:space="preserve"><value>Refresh list</value></data>
+  <data name="MiText" xml:space="preserve"><value>Current chat to text file...</value></data>
+  <data name="MiConsole" xml:space="preserve"><value>Current chat to console...</value></data>
   <data name="MiExcel" xml:space="preserve"><value>Current chat to Excel...</value></data>
   <data name="MiWord" xml:space="preserve"><value>Current chat to Word...</value></data>
   <data name="MiAbout" xml:space="preserve"><value>About</value></data>

@@ -22,7 +22,6 @@ public class LocalizationSource : INotifyPropertyChanged
     public string this[string key] =>
         Rm.GetString(key, CultureInfo.CurrentUICulture) ?? key;
 
-    /// <summary>Строка для code-behind.</summary>
     public static string Get(string key) => Instance[key];
 
     /// <summary>Уведомить все привязки о смене языка (на лету, без перезапуска).</summary>
