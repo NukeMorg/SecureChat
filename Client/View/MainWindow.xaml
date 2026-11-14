@@ -150,9 +150,6 @@
 
             <!-- Экспорт (только клиент, расшифрованные данные текущего чата) -->
             <MenuItem Header="{Binding [MenuExport], Source={x:Static local:LocalizationSource.Instance}}">
-                <MenuItem Header="{Binding [MiText], Source={x:Static local:LocalizationSource.Instance}}" Command="{Binding ExportTextCommand}"/>
-                <MenuItem Header="{Binding [MiConsole], Source={x:Static local:LocalizationSource.Instance}}" Command="{Binding ExportConsoleCommand}"/>
-                <Separator/>
                 <MenuItem Header="{Binding [MiExcel], Source={x:Static local:LocalizationSource.Instance}}" Command="{Binding ExportExcelCommand}"/>
                 <MenuItem Header="{Binding [MiWord], Source={x:Static local:LocalizationSource.Instance}}" Command="{Binding ExportWordCommand}"/>
             </MenuItem>

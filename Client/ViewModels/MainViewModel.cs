@@ -1576,59 +1576,6 @@ public partial class MainViewModel : ObservableObject
         }
     }
 
-    /// <summary>Экспорт текущего чата в текстовый файл (.txt).</summary>
-    [RelayCommand]
-    private void ExportText()
-    {
-        var rows = CollectCurrentChatRows();
-        if (rows == null)
-        {
-            _dialogs.ShowInfo("Выберите чат для экспорта.", "Экспорт");
-            return;
-        }
-
-        string? fileName = _dialogs.PickSaveFile("Экспорт в текстовый файл", "Текстовый файл (*.txt)|*.txt",
-            PathSanitizer.SanitizeFileName($"chat-{DateTime.Now:yyyyMMdd-HHmm}", "chat") + ".txt");
-        if (fileName == null) return;
-
-        try
-        {
-            var stats = ChatAggregator.Aggregate(rows);
-            new TextStatsRenderer().Render(stats, fileName);
-            Log.Information("Chat exported to text file {File} rows={Count}", fileName, stats.TotalMessages);
-            _dialogs.ShowInfo($"Экспорт выполнен: {stats.TotalMessages:N0} сообщений.\n{fileName}", "Экспорт");
-        }
-        catch (Exception ex)
-        {
-            Log.Error(ex, "Text file export failed");
-            _dialogs.ShowError($"Ошибка экспорта: {ex.Message}", "Ошибка");
-        }
-    }
-
-    /// <summary>Красивый вывод статистики и сообщений текущего чата в консоль.</summary>
-    [RelayCommand]
-    private void ExportConsole()
-    {
-        var rows = CollectCurrentChatRows();
-        if (rows == null)
-        {
-            _dialogs.ShowInfo("Выберите чат для экспорта.", "Экспорт");
-            return;
-        }
-
-        try
-        {
-            var stats = ChatAggregator.Aggregate(rows);
-            ConsoleOutput.Show(TextStatsRenderer.BuildReport(stats));
-            Log.Information("Chat printed to console rows={Count}", stats.TotalMessages);
-        }
-        catch (Exception ex)
-        {
-            Log.Error(ex, "Console export failed");
-            _dialogs.ShowError($"Ошибка экспорта: {ex.Message}", "Ошибка");
-        }
-    }
-
     // ---------- Справка и прочее ----------
 
     [RelayCommand]
