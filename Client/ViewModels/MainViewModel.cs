@@ -298,8 +298,9 @@ public partial class MainViewModel : ObservableObject
             {
                 if (item is ContactItem contact)
                 {
-                    return (!string.IsNullOrEmpty(contact.RawName) && contact.RawName.Contains(query, StringComparison.OrdinalIgnoreCase))
-                        || contact.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+                    // Поиск по имени из профиля (регистронезависимо, запрос уже обрезан);
+                    // точный ID оставлен для добавления/открытия диалога по ID
+                    return contact.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
                         || contact.Id.ToString() == query;
                 }
                 return false;
@@ -1960,7 +1961,11 @@ public partial class MainViewModel : ObservableObject
         {
             _allDialogs[contactId] = new ObservableCollection<DialogMessage>();
             if (_contacts.All(c => c.Id != contactId))
+            {
                 _contacts.Add(new ContactItem { Id = contactId, RawName = $"User {contactId}", IsOnline = true });
+                // Имя из профиля подставится по событию UserInfoResponse
+                _ = _network.GetUserInfoAsync(new GetUserInfoPayload { TargetId = contactId });
+            }
         }
         if (_allDialogs[contactId].Any(m => m.Id == msg.Id)) return;
         _allDialogs[contactId].Add(msg);

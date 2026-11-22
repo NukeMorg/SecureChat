@@ -29,9 +29,13 @@
             <MenuItem Header="Удалить" Command="{Binding DeleteMessageCommand}"/>
         </ContextMenu>
 
-        <!-- Единый список: шаблон контакта -->
+        <!-- Единый список: шаблон контакта (имя из профиля; ID — в подсказке) -->
         <DataTemplate x:Key="ContactTemplate">
-            <Border Background="{DynamicResource ContactItemBackground}" CornerRadius="6" Margin="2" Padding="8">
+            <Border Background="{DynamicResource ContactItemBackground}" CornerRadius="6" Margin="2" Padding="8"
+                    ToolTipService.InitialShowDelay="500">
+                <Border.ToolTip>
+                    <TextBlock Text="{Binding Id, StringFormat='ID: {0}'}"/>
+                </Border.ToolTip>
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
