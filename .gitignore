@@ -82,3 +82,5 @@ secrets/
 Images/
 .env
 *.pfx.zcode/
+generate_pdf.py
+*.bat
