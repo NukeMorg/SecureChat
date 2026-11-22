@@ -90,6 +90,18 @@ public partial class MainWindow : Window
             return;
         }
 
+        // Автоматический вывод отчёта и статистики в консоль при печати
+        try
+        {
+            var stats = ChatAggregator.Aggregate(rows);
+            ConsoleOutput.Show(TextStatsRenderer.BuildReport(stats));
+            Log.Information("Chat printed report to console rows={Count}", rows.Count);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Auto console output on print failed");
+        }
+
         string? watermark = options.UseWatermark
             ? $"Конфиденциально · {_vm.UserName} · {DateTime.Now.ToString("g", CultureInfo.CurrentCulture)}"
             : null;

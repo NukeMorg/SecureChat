@@ -7,7 +7,7 @@ using Xunit;
 namespace SecureChat.Tests;
 
 /// <summary>
-/// Round-trip тесты экспорта: один ChatStats → Excel и Word,
+/// Round-trip тесты экспорта: один ChatStats → Excel, Word и текст (файл/консоль),
 /// агрегаты в файлах идентичны расчёту; formula injection обезврежен.
 /// </summary>
 public class ExportRoundTripTests : IDisposable
@@ -75,5 +75,35 @@ public class ExportRoundTripTests : IDisposable
         Assert.Contains($"Всего сообщений: {stats.TotalMessages.ToString("N0")}", allText);
         Assert.Contains("Самый активный: Аня", allText);
         Assert.Contains("'=1+1+1", allText); // префикс сохранён как текст (Word не исполняет формулы)
+    }
+
+    [Fact]
+    public void Text_RoundTrip_FileContainsAggregatesAndInjectionNeutralized()
+    {
+        string path = Path.Combine(_dir, "test.txt");
+        Directory.CreateDirectory(_dir);
+        var stats = SampleStats();
+
+        new TextStatsRenderer().Render(stats, path);
+        Assert.True(File.Exists(path));
+
+        string text = File.ReadAllText(path);
+
+        Assert.Contains($"Всего сообщений: {stats.TotalMessages.ToString("N0")}", text);
+        Assert.Contains("Участников:", text);
+        Assert.Contains($"{"Самый активный:",-17}Аня", text); // метки выровнены паддингом до 17 символов
+        Assert.Contains("09:00", text);           // агрегат ByHour
+        Assert.Contains("Аня: привет =)", text);  // строки сообщений (без зависящей от локали даты)
+        Assert.Contains("'=1+1+1", text);         // formula injection обезврежен как в Excel/Word
+    }
+
+    [Fact]
+    public void Text_BuildReport_EmptyStatsDoesNotThrowAndHasPlaceholders()
+    {
+        string report = TextStatsRenderer.BuildReport(new ChatStats());
+
+        Assert.Contains("Всего сообщений: 0", report);
+        Assert.Contains("(нет данных)", report);
+        Assert.Contains("(нет сообщений)", report);
     }
 }

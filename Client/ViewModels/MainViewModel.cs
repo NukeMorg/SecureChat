@@ -141,7 +141,11 @@ public partial class MainViewModel : ObservableObject
     public async Task OnWindowClosingAsync()
     {
         Log.Information("Closing MainWindow userId={UserId}", _clientId);
-        await _network.DisconnectAsync(logout: true);
+        if (!_network.IsConnected) return; // сессия уже завершена (например, смена аккаунта)
+        // «Запомнить меня»: сессия сохраняется — автологин по сохранённому JWT
+        // при следующем запуске (Hello-рукопожатие). Без него — отзыв сессии на сервере.
+        bool rememberMe = ConfigService.ReadSavedCredentials()?.RememberMe == true;
+        await _network.DisconnectAsync(logout: !rememberMe);
     }
 
     // ---------- Инициализация списка чатов и подписки на сеть ----------
@@ -399,7 +403,8 @@ public partial class MainViewModel : ObservableObject
         ConfigService.ClearAutoLoginState();
         var app = (App)Application.Current;
         app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
-        app.MainWindow?.Hide();
+        var oldMain = app.MainWindow;
+        oldMain?.Hide();
 
         try
         {
@@ -414,7 +419,7 @@ public partial class MainViewModel : ObservableObject
                     loginWindow.AuthenticatedUserRole, loginWindow.Network);
                 Application.Current.MainWindow = nextMain;
                 nextMain.Show();
-                app.MainWindow?.Close();
+                oldMain?.Close(); // закрыть именно старое (скрытое) окно — MainWindow уже переприсвоен
                 app.ShutdownMode = ShutdownMode.OnMainWindowClose;
             }
             else
