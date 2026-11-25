@@ -14,6 +14,7 @@ public partial class ChannelCreationWindow : Window
     private readonly ChannelCreationViewModel _vm;
 
     public string ChannelName => _vm.ChannelName.Trim();
+    public string ChannelType => _vm.ChannelType;
     public List<int> SelectedMemberIds => _vm.SelectedMemberIds;
 
     public ChannelCreationWindow(IEnumerable<ContactItem> contacts)

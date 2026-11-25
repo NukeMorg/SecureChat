@@ -38,6 +38,7 @@ public partial class MainViewModel : ObservableObject
     private readonly ChannelCrypto _channelCrypto = new();
     private readonly Dictionary<string, ObservableCollection<DialogMessage>> _allChannelMessages = new();
     private readonly Dictionary<string, Dictionary<int, string>> _channelMemberNames = new();
+    private readonly Dictionary<string, Dictionary<int, string>> _channelMemberRoles = new();
     private readonly HashSet<string> _loadedChannelIds = new();
     private readonly Dictionary<int, bool> _directHasMore = new();
     private readonly Dictionary<int, string> _oldestDirectTimestamp = new();
@@ -81,7 +82,16 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private string _headerUserText = "";
     [ObservableProperty] private Brush _connectionBrush = new SolidColorBrush(Colors.Gray);
     [ObservableProperty] private bool _isAdminVisible;
-    [ObservableProperty] private bool _isHrVisible;
+
+    // ----- Права на выбранный чат (канал-группа / канал-трансляция) -----
+    /// <summary>Управление участниками выбранного канала (владелец/админ канала или серверный Admin).</summary>
+    [ObservableProperty] private bool _canManageSelectedChannel;
+    /// <summary>Назначение/снятие админов выбранного канала (владелец или серверный Admin).</summary>
+    [ObservableProperty] private bool _canAppointAdmins;
+    /// <summary>Можно ли писать в выбранный чат (в канале-трансляции — только владельцу и админам).</summary>
+    [ObservableProperty] private bool _canPostToSelected = true;
+    /// <summary>Выбранный чат — канал-трансляция без права публикации (показ подсказки вместо поля ввода).</summary>
+    [ObservableProperty] private bool _isChannelReadOnly;
 
     /// <summary>Единый список чатов (Telegram-style): контакты + каналы.</summary>
     [ObservableProperty] private CompositeCollection _chatList = new();
@@ -179,8 +189,13 @@ public partial class MainViewModel : ObservableObject
         _network.OnBanned += reason => RunOnUi(() => _ = OnBannedAsync(reason));
         _network.OnGroupKeyDelivery += OnGroupKeyDelivery;
         _network.OnChannelKeyRotated += p => RunOnUi(() => { /* состояние сбросится при доставке нового ключа */ });
-        _network.OnChannelMemberAdded += p => RunOnUi(() => _ = RefreshChannelsAsync());
+        _network.OnChannelMemberAdded += p => RunOnUi(() =>
+        {
+            InvalidateChannelMembersCache(p.ChannelId);
+            _ = RefreshChannelsAsync();
+        });
         _network.OnChannelMemberRemoved += p => RunOnUi(() => _ = OnChannelMemberRemovedAsync(p));
+        _network.OnChannelMemberRoleChanged += p => RunOnUi(() => OnChannelMemberRoleChanged(p));
         _network.OnIncomingChannelMessage += OnIncomingChannelMessage;
         _network.OnMessageEdited += OnMessageEdited;
         _network.OnMessageDeleted += OnMessageDeleted;
@@ -239,13 +254,16 @@ public partial class MainViewModel : ObservableObject
 
     private static string MapChannelError(string? status) => status switch
     {
-        "Forbidden" => "Недостаточно прав (нужна роль HR или Admin).",
+        "Forbidden" => "Недостаточно прав (доступно владельцу и админам канала).",
         "NotFound" => "Канал или пользователь не найден.",
         "InvalidName" => "Название: 1–100 символов, без управляющих символов.",
+        "InvalidType" => "Недопустимый тип чата (Группа или Канал).",
+        "InvalidRole" => "Недопустимая роль участника.",
         "NameExists" => "Канал с таким названием уже существует.",
         "AlreadyMember" => "Пользователь уже участник канала.",
         "CannotRemoveOwner" => "Нельзя удалить владельца канала.",
         "CannotRemoveSelf" => "Нельзя удалить себя.",
+        "CannotChangeOwnerRole" => "Роль владельца канала изменить нельзя.",
         "NotConnected" => "Нет подключения к серверу.",
         _ => "ошибка сервера."
     };
@@ -275,7 +293,6 @@ public partial class MainViewModel : ObservableObject
         HeaderUserText = $"{_userName} (ID: {_clientId})";
         ConnectionBrush = _network.IsConnected ? new SolidColorBrush(Colors.LimeGreen) : new SolidColorBrush(Colors.Gray);
         IsAdminVisible = _role == "Admin";
-        IsHrVisible = _role is "Admin" or "Manager";
     }
 
     private void UpdateConnectionStatus(bool connected)
@@ -503,17 +520,12 @@ public partial class MainViewModel : ObservableObject
             return;
         }
 
-        string? role = _dialogs.Prompt("Роль: Admin / Менеджер / Employee", "Employee");
+        string? role = _dialogs.Prompt("Роль: Admin / Employee", "Employee");
         if (string.IsNullOrWhiteSpace(role)) return;
-        // «Менеджер» — русскоязычный ввод роли Manager
-        string normalized = role switch
+        string normalized = role.Trim();
+        if (normalized is not ("Admin" or "Employee"))
         {
-            "Менеджер" => "Manager",
-            _ => role
-        };
-        if (normalized is not ("Admin" or "Manager" or "Employee"))
-        {
-            _dialogs.ShowError("Недопустимая роль. Доступны: Admin, Менеджер, Employee.", "Ошибка");
+            _dialogs.ShowError("Недопустимая роль. Доступны: Admin, Employee.", "Ошибка");
             return;
         }
 
@@ -639,9 +651,49 @@ public partial class MainViewModel : ObservableObject
                 Name = c.Name,
                 OwnerId = c.OwnerId,
                 IsOwner = c.OwnerId == _clientId,
-                Subtitle = $"{c.MembersCount} участн. · владелец: {c.OwnerName}"
+                Type = c.Type,
+                MyRole = c.MyRole,
+                Subtitle = $"{ChannelKindLabel(c.Type)} · {c.MembersCount} участн. · владелец: {c.OwnerName}"
             });
         }
+        UpdateChannelPermissions();
+    }
+
+    /// <summary>Подпись вида чата для списка: «Канал» (трансляция) или «Группа».</summary>
+    private static string ChannelKindLabel(string type) => type == "Channel"
+        ? LocalizationSource.Get("ChannelKindChannel")
+        : LocalizationSource.Get("ChannelKindGroup");
+
+    // ---------- Права на выбранный чат ----------
+
+    /// <summary>
+    /// Выбранный канал: после RefreshChannelsAsync список пересоздаётся, поэтому
+    /// берём актуальный экземпляр из _channels по Id (SelectedChat может ссылаться на старый).
+    /// </summary>
+    private ChannelItem? GetSelectedChannel() =>
+        SelectedChat is ChannelItem selected
+            ? _channels.FirstOrDefault(c => c.Id == selected.Id) ?? selected
+            : null;
+
+    /// <summary>Пересчёт прав на выбранный чат: публикация, управление участниками, назначение админов.</summary>
+    private void UpdateChannelPermissions()
+    {
+        var channel = GetSelectedChannel();
+        if (channel == null)
+        {
+            // Direct-чат: писать может всегда, канальное управление не применимо
+            CanPostToSelected = true;
+            IsChannelReadOnly = false;
+            CanManageSelectedChannel = false;
+            CanAppointAdmins = false;
+            return;
+        }
+
+        bool serverAdmin = _role == "Admin";
+        CanPostToSelected = channel.CanPost;
+        IsChannelReadOnly = !channel.CanPost;
+        CanManageSelectedChannel = channel.IsChannelManager || serverAdmin;
+        CanAppointAdmins = channel.IsOwner || serverAdmin;
     }
 
     [RelayCommand]
@@ -656,7 +708,7 @@ public partial class MainViewModel : ObservableObject
         string name = dialog.ChannelName;
         var selectedMembers = dialog.SelectedMemberIds;
 
-        var resp = await _network.CreateChannelAsync(new CreateChannelPayload { Name = name });
+        var resp = await _network.CreateChannelAsync(new CreateChannelPayload { Name = name, Type = dialog.ChannelType });
         if (resp?.Status == "Ok")
         {
             // Owner генерирует GroupKey локально
@@ -712,6 +764,7 @@ public partial class MainViewModel : ObservableObject
         }
 
         // backward secrecy: новый ключ доставляется всем, включая нового участника
+        InvalidateChannelMembersCache(channel.Id);
         await RotateChannelKeyAsync(channel.Id);
         await RefreshChannelsAsync();
     }
@@ -719,10 +772,11 @@ public partial class MainViewModel : ObservableObject
     private async Task OnChannelMemberRemovedAsync(ChannelMemberRemovedPayload p)
     {
         var channel = _channels.FirstOrDefault(c => c.Id == p.ChannelId);
+        InvalidateChannelMembersCache(p.ChannelId);
         await RefreshChannelsAsync();
 
-        // forward secrecy при бане/удалении: Owner канала ротирует ключ.
-        // При ручном удалении ротацию уже выполнил действующий HR/Admin — пропускаем.
+        // forward secrecy при бане/удалении: менеджер канала (владелец/админ) ротирует ключ.
+        // При ручном удалении ротацию уже выполнил действующий менеджер — пропускаем.
         if (channel != null && channel.OwnerId == _clientId &&
             _rotationDoneForRemovedEvent != p.ChannelId)
         {
@@ -753,9 +807,67 @@ public partial class MainViewModel : ObservableObject
 
         // forward secrecy: новый ключ — только оставшимся участникам;
         // пришедшее следом событие ChannelMemberRemoved пропускаем, чтобы не ротировать дважды
+        InvalidateChannelMembersCache(channel.Id);
         _rotationDoneForRemovedEvent = channel.Id;
         await RotateChannelKeyAsync(channel.Id);
         await RefreshChannelsAsync();
+    }
+
+    [RelayCommand]
+    private async Task AppointChannelAdminAsync()
+    {
+        await SetChannelMemberRoleAsync("Admin", "ID пользователя для назначения админом");
+    }
+
+    [RelayCommand]
+    private async Task RevokeChannelAdminAsync()
+    {
+        await SetChannelMemberRoleAsync("Member", "ID пользователя для снятия админа");
+    }
+
+    /// <summary>Назначение/снятие админа канала. Состав участников не меняется — ротация ключа не требуется.</summary>
+    private async Task SetChannelMemberRoleAsync(string role, string prompt)
+    {
+        if (SelectedChat is not ChannelItem channel)
+        {
+            _dialogs.ShowInfo(LocalizationSource.Get("SelectChannel"), LocalizationSource.Get("MenuChannels"));
+            return;
+        }
+        if (!int.TryParse(_dialogs.Prompt(prompt, ""), out int userId) || userId <= 0)
+            return;
+
+        var resp = await _network.SetChannelMemberRoleAsync(new SetChannelMemberRolePayload
+        { ChannelId = channel.Id, UserId = userId, Role = role });
+        if (resp?.Status != "Ok")
+        {
+            _dialogs.ShowError($"Не удалось изменить роль участника: {MapChannelError(resp?.Status)}", "Ошибка");
+            return;
+        }
+
+        // своё событие ChannelMemberRoleChanged придёт всем, включая нас (Clients.Group) — кэш обновится там
+        InvalidateChannelMembersCache(channel.Id);
+    }
+
+    private void OnChannelMemberRoleChanged(ChannelMemberRoleChangedPayload p)
+    {
+        if (_channelMemberRoles.TryGetValue(p.ChannelId, out var roles))
+            roles[p.UserId] = p.Role;
+
+        // если роль сменили у нас — обновляем элемент списка и права на выбранный чат
+        var channel = _channels.FirstOrDefault(c => c.Id == p.ChannelId);
+        if (channel != null && p.UserId == _clientId)
+        {
+            channel.MyRole = p.Role;
+            if (p.Role == "Owner") channel.IsOwner = true;
+        }
+        UpdateChannelPermissions();
+    }
+
+    /// <summary>Сброс кэша имён/ролей участников канала (после изменения состава или ролей).</summary>
+    private void InvalidateChannelMembersCache(string channelId)
+    {
+        _channelMemberNames.Remove(channelId);
+        _channelMemberRoles.Remove(channelId);
     }
 
     /// <summary>
@@ -825,6 +937,7 @@ public partial class MainViewModel : ObservableObject
         var resp = await _network.GetChannelMembersAsync(new JoinChannelPayload { ChannelId = channelId });
         if (resp == null) return;
         _channelMemberNames[channelId] = resp.Members.ToDictionary(m => m.UserId, m => m.UserName);
+        _channelMemberRoles[channelId] = resp.Members.ToDictionary(m => m.UserId, m => m.Role);
     }
 
     private string GetChannelMemberName(string channelId, int userId) =>
@@ -981,6 +1094,14 @@ public partial class MainViewModel : ObservableObject
     /// <summary>Отправка сообщения в канал: MessageKey из ratchet, AES-GCM, ChainIteration.</summary>
     private async Task SendChannelMessageTextAsync(string channelId, string text)
     {
+        // защита от рассинхрона UI: в канале-трансляции публикуют только владелец и админы
+        var channel = _channels.FirstOrDefault(c => c.Id == channelId);
+        if (channel is { CanPost: false })
+        {
+            _dialogs.ShowInfo(LocalizationSource.Get("ChannelReadOnlyHint"), LocalizationSource.Get("MenuChannels"));
+            return;
+        }
+
         var next = _channelCrypto.GetNextMessageKey(channelId, _clientId);
         if (next == null)
         {
@@ -1043,6 +1164,11 @@ public partial class MainViewModel : ObservableObject
         if (next == null)
         {
             _dialogs.ShowInfo("Ключ канала ещё не получен — дождитесь доставки от владельца.", "Каналы");
+            return;
+        }
+        if (channel is { CanPost: false })
+        {
+            _dialogs.ShowInfo(LocalizationSource.Get("ChannelReadOnlyHint"), LocalizationSource.Get("MenuChannels"));
             return;
         }
 
@@ -1283,7 +1409,9 @@ public partial class MainViewModel : ObservableObject
     {
         if (SelectedMessage is DialogMessage msg)
         {
-            if (msg.IsOutgoing || _role == "Manager" || _role == "Admin")
+            // свои сообщения, серверный Admin; в каналах — также менеджер канала (владелец/админ)
+            bool isChannelManager = GetSelectedChannel()?.IsChannelManager == true;
+            if (msg.IsOutgoing || _role == "Admin" || isChannelManager)
             {
                 var resp = await _network.DeleteMessageAsync(new DeleteMessagePayload { MessageId = msg.Id });
                 if (resp?.Status == "Ok") MarkMessageDeletedLocally(msg.Id);
@@ -1291,7 +1419,7 @@ public partial class MainViewModel : ObservableObject
             }
             else
             {
-                _dialogs.ShowInfo("Удалять можно свои сообщения.",
+                _dialogs.ShowInfo("Удалять можно свои сообщения (в каналах — владельцу и админам).",
                     LocalizationSource.Get("Info"));
             }
         }
@@ -1798,6 +1926,7 @@ public partial class MainViewModel : ObservableObject
 
                 await CacheChannelMemberNamesAsync(channel.Id);
                 await EnsureChannelHistoryAsync(channel.Id);
+                UpdateChannelPermissions();
                 UpdateLoadMoreVisibility();
                 return;
             }
@@ -1818,6 +1947,7 @@ public partial class MainViewModel : ObservableObject
                 foreach (var m in _allDialogs[_currentContactId].Where(m => !m.IsOutgoing))
                     await _network.AckAsync(new AckPayload { MessageId = m.Id, Status = "Read" });
 
+                UpdateChannelPermissions();
                 UpdateLoadMoreVisibility();
             }
         }

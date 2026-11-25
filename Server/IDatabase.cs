@@ -73,10 +73,13 @@ public interface IDatabase
     List<int> GetContactIds(int userId);
 
     // ---------- Каналы ----------
-    string? CreateChannel(string name, int ownerId);
+    string? CreateChannel(string name, int ownerId, string type);
     bool ChannelExists(string channelId);
     string? GetChannelName(string channelId);
     int? GetChannelOwnerId(string channelId);
+    string GetChannelType(string channelId);
+    string? GetChannelMemberRole(string channelId, int userId);
+    void SetChannelMemberRole(string channelId, int userId, string role);
     bool IsChannelMember(string channelId, int userId);
     void AddChannelMemberToChannel(string channelId, int userId);
     void RemoveChannelMemberFromChannel(string channelId, int userId);

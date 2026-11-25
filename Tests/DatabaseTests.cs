@@ -37,7 +37,7 @@ public class DatabaseTests : IDisposable
         conn.Open();
 
         long version = (long)new SqliteCommand("PRAGMA user_version;", conn).ExecuteScalar()!;
-        Assert.Equal(4, version);
+        Assert.Equal(5, version);
 
         var tables = new HashSet<string>();
         using (var cmd = new SqliteCommand("SELECT name FROM sqlite_master WHERE type='table';", conn))
@@ -105,6 +105,24 @@ public class DatabaseTests : IDisposable
     [Fact]
     public void RegisterUser_DefaultRoleIsEmployee() =>
         Assert.Equal("Employee", _db.GetUserRole(RegisterTestUser("role@test.local")));
+
+    [Fact]
+    public void Migrate_V5_DemotesManagerToEmployee()
+    {
+        int userId = RegisterTestUser("v5mgr@test.local");
+        _db.SetUserRole(userId, "Manager");
+
+        // откат версии схемы до v4: при повторной инициализации применится миграция v5
+        using (var conn = new SqliteConnection(_db.ConnectionString))
+        {
+            conn.Open();
+            new SqliteCommand("PRAGMA user_version = 4;", conn).ExecuteNonQuery();
+        }
+
+        var reopened = new Database(_tempDir.ConnectionString);
+        reopened.Initialize();
+        Assert.Equal("Employee", reopened.GetUserRole(userId));
+    }
 
     // ---------- Коды подтверждения email ----------
 
@@ -198,8 +216,10 @@ public class DatabaseTests : IDisposable
     public void SetUserRole_GetUserRole_RoundTrip()
     {
         int userId = RegisterTestUser("setrole@test.local");
-        _db.SetUserRole(userId, "Manager");
-        Assert.Equal("Manager", _db.GetUserRole(userId));
+        _db.SetUserRole(userId, "Admin");
+        Assert.Equal("Admin", _db.GetUserRole(userId));
+        _db.SetUserRole(userId, "Employee");
+        Assert.Equal("Employee", _db.GetUserRole(userId));
     }
 
     [Fact]
@@ -445,7 +465,7 @@ public class DatabaseTests : IDisposable
     {
         int ownerId = RegisterTestUser("chowner@test.local");
 
-        string? channelId = _db.CreateChannel("Проект Феникс", ownerId);
+        string? channelId = _db.CreateChannel("Проект Феникс", ownerId, "Group");
 
         Assert.NotNull(channelId);
         Assert.True(_db.ChannelExists(channelId!));
@@ -459,8 +479,8 @@ public class DatabaseTests : IDisposable
     {
         int ownerId = RegisterTestUser("chdup@test.local");
 
-        string? first = _db.CreateChannel("Уникальный канал", ownerId);
-        string? second = _db.CreateChannel("Уникальный канал", ownerId);
+        string? first = _db.CreateChannel("Уникальный канал", ownerId, "Group");
+        string? second = _db.CreateChannel("Уникальный канал", ownerId, "Group");
 
         Assert.NotNull(first);
         Assert.Null(second); // UNIQUE(Name)
@@ -471,7 +491,7 @@ public class DatabaseTests : IDisposable
     {
         int owner = RegisterTestUser("chm-owner@test.local");
         int member = RegisterTestUser("chm-member@test.local");
-        string channelId = _db.CreateChannel("Канал участников", owner)!;
+        string channelId = _db.CreateChannel("Канал участников", owner, "Group")!;
 
         _db.AddChannelMemberToChannel(channelId, member);
         Assert.True(_db.IsChannelMember(channelId, member));
@@ -486,12 +506,58 @@ public class DatabaseTests : IDisposable
     }
 
     [Fact]
+    public void CreateChannel_BroadcastType_PersistsType()
+    {
+        int ownerId = RegisterTestUser("chtype@test.local");
+
+        string group = _db.CreateChannel("Группа проекта", ownerId, "Group")!;
+        string channel = _db.CreateChannel("Канал анонсов", ownerId, "Channel")!;
+
+        Assert.Equal("Group", _db.GetChannelType(group));
+        Assert.Equal("Channel", _db.GetChannelType(channel));
+    }
+
+    [Fact]
+    public void ChannelMemberRole_AdminAppointmentAndRevoke()
+    {
+        int owner = RegisterTestUser("chrole-owner@test.local");
+        int member = RegisterTestUser("chrole-member@test.local");
+        string channelId = _db.CreateChannel("Канал админов", owner, "Channel")!;
+        _db.AddChannelMemberToChannel(channelId, member);
+
+        Assert.Null(_db.GetChannelMemberRole(channelId, 9999)); // не участник
+        Assert.Equal("Member", _db.GetChannelMemberRole(channelId, member));
+        Assert.Equal("Owner", _db.GetChannelMemberRole(channelId, owner));
+
+        _db.SetChannelMemberRole(channelId, member, "Admin");
+        Assert.Equal("Admin", _db.GetChannelMemberRole(channelId, member));
+
+        _db.SetChannelMemberRole(channelId, member, "Member");
+        Assert.Equal("Member", _db.GetChannelMemberRole(channelId, member));
+    }
+
+    [Fact]
+    public void GetUserChannels_ReturnsTypeAndMyRole()
+    {
+        int owner = RegisterTestUser("gucr-owner@test.local");
+        int member = RegisterTestUser("gucr-member@test.local");
+        string channelId = _db.CreateChannel("Канал списка", owner, "Channel")!;
+        _db.AddChannelMemberToChannel(channelId, member);
+
+        var ownerView = _db.GetUserChannels(owner).Single(c => c.Id == channelId);
+        var memberView = _db.GetUserChannels(member).Single(c => c.Id == channelId);
+        Assert.Equal("Channel", ownerView.Type);
+        Assert.Equal("Owner", ownerView.MyRole);
+        Assert.Equal("Member", memberView.MyRole);
+    }
+
+    [Fact]
     public void GetUserChannels_ReturnsOnlyChannelsUserBelongsTo()
     {
         int owner = RegisterTestUser("guc-owner@test.local");
         int outsider = RegisterTestUser("guc-outsider@test.local");
         int member = RegisterTestUser("guc-member@test.local");
-        string channelId = _db.CreateChannel("Список каналов", owner)!;
+        string channelId = _db.CreateChannel("Список каналов", owner, "Group")!;
         _db.AddChannelMemberToChannel(channelId, member);
 
         var ownerChannels = _db.GetUserChannels(owner);
@@ -509,7 +575,7 @@ public class DatabaseTests : IDisposable
     public void ChannelKeys_SaveGetAndUpdate()
     {
         int ownerId = RegisterTestUser("ckey@test.local");
-        string channelId = _db.CreateChannel("Канал ключей", ownerId)!;
+        string channelId = _db.CreateChannel("Канал ключей", ownerId, "Group")!;
 
         Assert.Null(_db.GetChannelKey(channelId, ownerId));
 
@@ -526,7 +592,7 @@ public class DatabaseTests : IDisposable
     {
         int owner = RegisterTestUser("chmsg-owner@test.local");
         int member = RegisterTestUser("chmsg-member@test.local");
-        string channelId = _db.CreateChannel("Канал сообщений", owner)!;
+        string channelId = _db.CreateChannel("Канал сообщений", owner, "Group")!;
         _db.AddChannelMemberToChannel(channelId, member);
 
         for (int i = 1; i <= 3; i++)
@@ -559,8 +625,8 @@ public class DatabaseTests : IDisposable
     {
         int owner = RegisterTestUser("dall-owner@test.local");
         int member = RegisterTestUser("dall-member@test.local");
-        string ch1 = _db.CreateChannel("Канал А", owner)!;
-        string ch2 = _db.CreateChannel("Канал Б", owner)!;
+        string ch1 = _db.CreateChannel("Канал А", owner, "Group")!;
+        string ch2 = _db.CreateChannel("Канал Б", owner, "Group")!;
         _db.AddChannelMemberToChannel(ch1, member);
         _db.AddChannelMemberToChannel(ch2, member);
 

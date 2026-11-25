@@ -329,7 +329,7 @@ public class ChatHub : Hub
         if (p.TargetId == UserId)
             // защита от потери последнего Admin
             return Task.FromResult(new SimpleStatusPayload { Status = "CannotChangeOwnRole" });
-        if (p.Role is not ("Admin" or "Manager" or "Employee"))
+        if (p.Role is not ("Admin" or "Employee"))
             return Task.FromResult(new SimpleStatusPayload { Status = "InvalidRole" });
 
         int adminId = UserId!.Value;
@@ -459,7 +459,14 @@ public class ChatHub : Hub
 
     // ---------- Каналы ----------
 
-    private bool IsManagerOrAdmin() => Role() is "Admin" or "Manager";
+    /// <summary>Менеджер канала: владелец, админ канала или серверный Admin.</summary>
+    private bool IsChannelManager(string channelId, int uid) =>
+        IsAdmin() ||
+        _db.GetChannelMemberRole(channelId, uid) is "Owner" or "Admin";
+
+    /// <summary>Владелец канала или серверный Admin (назначение админов, снятие админов).</summary>
+    private bool IsChannelOwnerLike(string channelId, int uid) =>
+        IsAdmin() || _db.GetChannelOwnerId(channelId) == uid;
 
     /// <summary>Подключение добавляется в SignalR-группы всех каналов пользователя.</summary>
     private async Task JoinChannelGroups(int userId)
@@ -471,12 +478,13 @@ public class ChatHub : Hub
     public async Task<CreateChannelResponsePayload> CreateChannel(CreateChannelPayload? p)
     {
         if (UserId is not int uid) return new CreateChannelResponsePayload { Status = "Forbidden" };
-        if (!IsManagerOrAdmin()) return new CreateChannelResponsePayload { Status = "Forbidden" };
         if (p == null || string.IsNullOrWhiteSpace(p.Name) ||
             p.Name.Length > 100 || Validators.HasControlCharacters(p.Name))
             return new CreateChannelResponsePayload { Status = "InvalidName" };
+        if (p.Type is not ("Group" or "Channel"))
+            return new CreateChannelResponsePayload { Status = "InvalidType" };
 
-        string? channelId = _db.CreateChannel(p.Name.Trim(), uid);
+        string? channelId = _db.CreateChannel(p.Name.Trim(), uid, p.Type);
         if (channelId == null) return new CreateChannelResponsePayload { Status = "NameExists" };
 
         await Groups.AddToGroupAsync(Context.ConnectionId, channelId);
@@ -538,9 +546,9 @@ public class ChatHub : Hub
     public async Task<SimpleStatusPayload> AddChannelMember(AddChannelMemberPayload? p)
     {
         if (UserId is not int uid) return new SimpleStatusPayload { Status = "Forbidden" };
-        if (!IsManagerOrAdmin()) return new SimpleStatusPayload { Status = "Forbidden" };
         if (p == null || !_db.ChannelExists(p.ChannelId) || !_db.IsChannelMember(p.ChannelId, uid))
             return new SimpleStatusPayload { Status = "NotFound" };
+        if (!IsChannelManager(p.ChannelId, uid)) return new SimpleStatusPayload { Status = "Forbidden" };
         if (p.UserId <= 0 || !_db.UserExists(p.UserId))
             return new SimpleStatusPayload { Status = "NotFound" };
         if (_db.IsChannelMember(p.ChannelId, p.UserId))
@@ -566,15 +574,18 @@ public class ChatHub : Hub
     public async Task<SimpleStatusPayload> RemoveChannelMember(RemoveChannelMemberPayload? p)
     {
         if (UserId is not int uid) return new SimpleStatusPayload { Status = "Forbidden" };
-        if (!IsManagerOrAdmin()) return new SimpleStatusPayload { Status = "Forbidden" };
         if (p == null || !_db.ChannelExists(p.ChannelId) || !_db.IsChannelMember(p.ChannelId, uid))
             return new SimpleStatusPayload { Status = "NotFound" };
+        if (!IsChannelManager(p.ChannelId, uid)) return new SimpleStatusPayload { Status = "Forbidden" };
         if (!_db.IsChannelMember(p.ChannelId, p.UserId))
             return new SimpleStatusPayload { Status = "NotFound" };
         if (p.UserId == _db.GetChannelOwnerId(p.ChannelId))
             return new SimpleStatusPayload { Status = "CannotRemoveOwner" };
         if (p.UserId == uid)
             return new SimpleStatusPayload { Status = "CannotRemoveSelf" };
+        // иерархия: снимать админа канала может только владелец или серверный Admin
+        if (_db.GetChannelMemberRole(p.ChannelId, p.UserId) == "Admin" && !IsChannelOwnerLike(p.ChannelId, uid))
+            return new SimpleStatusPayload { Status = "Forbidden" };
 
         _db.RemoveChannelMemberFromChannel(p.ChannelId, p.UserId);
 
@@ -622,8 +633,8 @@ public class ChatHub : Hub
     {
         if (UserId is not int uid) return;
         if (p == null || !_db.IsChannelMember(p.ChannelId, uid)) return;
-        // анонсировать ротацию может только Owner или HR/Admin
-        if (!IsManagerOrAdmin() && _db.GetChannelOwnerId(p.ChannelId) != uid) return;
+        // анонсировать ротацию могут менеджеры канала (владелец/админ) или серверный Admin
+        if (!IsChannelManager(p.ChannelId, uid)) return;
 
         await Clients.OthersInGroup(p.ChannelId).SendAsync("ChannelKeyRotated", p);
         WriteAudit(uid, "RotateGroupKey", null, "Ok");
@@ -633,8 +644,37 @@ public class ChatHub : Hub
     }
 
     /// <summary>
+    /// Назначение/снятие админа канала. Только владелец или серверный Admin;
+    /// менять роль владельца запрещено. Состав участников не меняется — ротация ключа не требуется.
+    /// </summary>
+    public async Task<SimpleStatusPayload> SetChannelMemberRole(SetChannelMemberRolePayload? p)
+    {
+        if (UserId is not int uid) return new SimpleStatusPayload { Status = "Forbidden" };
+        if (p == null || !_db.ChannelExists(p.ChannelId) || !_db.IsChannelMember(p.ChannelId, p.UserId))
+            return new SimpleStatusPayload { Status = "NotFound" };
+        if (!IsChannelOwnerLike(p.ChannelId, uid)) return new SimpleStatusPayload { Status = "Forbidden" };
+        if (p.Role is not ("Admin" or "Member"))
+            return new SimpleStatusPayload { Status = "InvalidRole" };
+        if (p.UserId == _db.GetChannelOwnerId(p.ChannelId))
+            return new SimpleStatusPayload { Status = "CannotChangeOwnerRole" };
+
+        _db.SetChannelMemberRole(p.ChannelId, p.UserId, p.Role);
+
+        await Clients.Group(p.ChannelId).SendAsync("ChannelMemberRoleChanged",
+            new ChannelMemberRoleChangedPayload { ChannelId = p.ChannelId, UserId = p.UserId, Role = p.Role });
+
+        WriteAudit(uid, "SetChannelMemberRole", p.UserId, "Ok");
+        _log.ForContext("Audit", true).Information(
+            "AUDIT {Action} userId={UserId} channelId={ChannelId} targetId={TargetId} role={Role}",
+            "SetChannelMemberRole", uid, p.ChannelId, p.UserId, p.Role);
+
+        return new SimpleStatusPayload { Status = "Ok" };
+    }
+
+    /// <summary>
     /// Сообщение канала: сохранение и ретрансляция в SignalR-группу.
     /// Сервер видит только шифртекст (AES-GCM на MessageKey из ratchet).
+    /// В канале-трансляции (Type = "Channel") публикуют только владелец и админы.
     /// </summary>
     public async Task SendChannelMessage(SendChannelMessagePayload? p)
     {
@@ -642,6 +682,13 @@ public class ChatHub : Hub
         if (string.IsNullOrEmpty(p.ChannelId) || string.IsNullOrEmpty(p.MessageId) ||
             p.ChainIteration < 0 || p.EncryptedData == null) return;
         if (!_db.IsChannelMember(p.ChannelId, senderId)) return;
+        if (_db.GetChannelType(p.ChannelId) == "Channel" &&
+            _db.GetChannelMemberRole(p.ChannelId, senderId) is not ("Owner" or "Admin"))
+        {
+            _log.Warning("Channel message dropped: broadcast channel, sender is not Owner/Admin channelId={ChannelId} senderId={SenderId}",
+                p.ChannelId, senderId);
+            return;
+        }
 
         int maxCipherBase64 = p.ContentType == "File" ? 14_000_000 : 16_500;
         if (string.IsNullOrEmpty(p.EncryptedData.Ciphertext) || p.EncryptedData.Ciphertext.Length > maxCipherBase64)
@@ -839,13 +886,15 @@ public class ChatHub : Hub
 
         bool isAuthor = info.Value.senderId == uid;
         bool isAdmin = IsAdmin();
-        if (!isAuthor && !isAdmin) return new SimpleStatusPayload { Status = "Forbidden" };
+        // в каналах удалять чужие сообщения могут и менеджеры канала (владелец/админ)
+        bool isChannelManager = info.Value.channelId != null && IsChannelManager(info.Value.channelId, uid);
+        if (!isAuthor && !isAdmin && !isChannelManager) return new SimpleStatusPayload { Status = "Forbidden" };
 
         _db.SoftDeleteMessage(p.MessageId);
         WriteAudit(uid, "DeleteMessage", info.Value.senderId, "Ok");
         _log.ForContext("Audit", true).Information(
-            "AUDIT {Action} userId={UserId} messageId={MessageId} authorId={AuthorId} byAdmin={ByAdmin}",
-            "DeleteMessage", uid, p.MessageId, info.Value.senderId, !isAuthor);
+            "AUDIT {Action} userId={UserId} messageId={MessageId} authorId={AuthorId} byAdmin={ByAdmin} byChannelManager={ByChannelManager}",
+            "DeleteMessage", uid, p.MessageId, info.Value.senderId, !isAuthor, isChannelManager);
 
         if (info.Value.channelId != null)
         {

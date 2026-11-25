@@ -207,8 +207,9 @@ public class ChatHubIntegrationTests : IAsyncLifetime
         Assert.Equal("UnknownClient", errorResp.Status);
     }
 
-    // 4. Создание канала: Employee -> Forbidden; роль Manager -> Ok; дубль имени -> NameExists; пустое имя -> InvalidName;
-    //    не-участник не видит канал, после AddChannelMember -> видит
+    // 4. Создание канала: Employee (любой пользователь) -> Ok, типы Group/Channel; дубль имени -> NameExists;
+    //    пустое имя -> InvalidName, неизвестный тип -> InvalidType; не-участник не видит канал,
+    //    после AddChannelMember -> видит
     [Fact]
     public async Task Channels_Lifecycle_Roles_And_Membership()
     {
@@ -222,14 +223,21 @@ public class ChatHubIntegrationTests : IAsyncLifetime
             "HelloResponse",
             () => empClient.SendAsync("Hello", new HelloPayload { Token = empToken }));
 
-        // 4a. Employee пытается создать канал -> Forbidden
-        var forbiddenResp = await empClient.InvokeAsync<CreateChannelResponsePayload>(
+        // 4a. Employee создаёт группу -> Ok (создание доступно всем)
+        var createGroupResp = await empClient.InvokeAsync<CreateChannelResponsePayload>(
             "CreateChannel",
-            new CreateChannelPayload { Name = "Запретный канал" });
-        Assert.Equal("Forbidden", forbiddenResp.Status);
+            new CreateChannelPayload { Name = "Общая группа" });
+        Assert.Equal("Ok", createGroupResp.Status);
+        string groupId = createGroupResp.ChannelId!;
+        Assert.False(string.IsNullOrEmpty(groupId));
 
-        // 4b. Повышаем роль до Manager
-        _db.SetUserRole(employeeId, "Manager");
+        // 4b. Employee создаёт канал-трансляцию -> Ok
+        var createChannelResp = await empClient.InvokeAsync<CreateChannelResponsePayload>(
+            "CreateChannel",
+            new CreateChannelPayload { Name = "Канал анонсов", Type = "Channel" });
+        Assert.Equal("Ok", createChannelResp.Status);
+        string channelId = createChannelResp.ChannelId!;
+        Assert.False(string.IsNullOrEmpty(channelId));
 
         // 4c. Пустое имя -> InvalidName
         var invalidNameResp = await empClient.InvokeAsync<CreateChannelResponsePayload>(
@@ -237,25 +245,24 @@ public class ChatHubIntegrationTests : IAsyncLifetime
             new CreateChannelPayload { Name = "   " });
         Assert.Equal("InvalidName", invalidNameResp.Status);
 
-        // 4d. Создание канала менеджером -> Ok
-        var createOkResp = await empClient.InvokeAsync<CreateChannelResponsePayload>(
+        // 4d. Неизвестный тип -> InvalidType
+        var invalidTypeResp = await empClient.InvokeAsync<CreateChannelResponsePayload>(
             "CreateChannel",
-            new CreateChannelPayload { Name = "Общий канал" });
-        Assert.Equal("Ok", createOkResp.Status);
-        string channelId = createOkResp.ChannelId!;
-        Assert.False(string.IsNullOrEmpty(channelId));
+            new CreateChannelPayload { Name = "Странный чат", Type = "Secret" });
+        Assert.Equal("InvalidType", invalidTypeResp.Status);
 
         // 4e. Дубль имени -> NameExists
         var dupResp = await empClient.InvokeAsync<CreateChannelResponsePayload>(
             "CreateChannel",
-            new CreateChannelPayload { Name = "Общий канал" });
+            new CreateChannelPayload { Name = "Канал анонсов" });
         Assert.Equal("NameExists", dupResp.Status);
 
-        // 4f. Менеджер видит канал в GetChannels
+        // 4f. Создатель видит оба чата в GetChannels с типами и своей ролью Owner
         var channelsList = await empClient.InvokeAsync<ChannelListPayload>("GetChannels");
-        Assert.Contains(channelsList.Channels, c => c.Id == channelId && c.Name == "Общий канал");
+        Assert.Contains(channelsList.Channels, c => c.Id == channelId && c.Type == "Channel" && c.MyRole == "Owner");
+        Assert.Contains(channelsList.Channels, c => c.Id == groupId && c.Type == "Group");
 
-        // 4g. Другой пользователь подключается и не видит канал
+        // 4g. Другой пользователь подключается и не видит чаты
         await using var otherClient = CreateConnection();
         await otherClient.StartAsync();
         await AwaitEventAsync<HelloResponsePayload>(
@@ -266,15 +273,17 @@ public class ChatHubIntegrationTests : IAsyncLifetime
         var otherListBefore = await otherClient.InvokeAsync<ChannelListPayload>("GetChannels");
         Assert.DoesNotContain(otherListBefore.Channels, c => c.Id == channelId);
 
-        // 4h. Добавляем пользователя в канал
+        // 4h. Добавляем пользователя в канал (создатель — Owner)
         var addMemberResp = await empClient.InvokeAsync<SimpleStatusPayload>(
             "AddChannelMember",
             new AddChannelMemberPayload { ChannelId = channelId, UserId = otherId });
         Assert.Equal("Ok", addMemberResp.Status);
 
-        // 4i. Теперь другой пользователь видит канал
+        // 4i. Теперь другой пользователь видит канал как Member
         var otherListAfter = await otherClient.InvokeAsync<ChannelListPayload>("GetChannels");
-        Assert.Contains(otherListAfter.Channels, c => c.Id == channelId);
+        var otherChannel = otherListAfter.Channels.Single(c => c.Id == channelId);
+        Assert.Equal("Channel", otherChannel.Type);
+        Assert.Equal("Member", otherChannel.MyRole);
     }
 
     // 5. Прямые сообщения: IncomingMessage у получателя, Ack -> DeliveryStatus у отправителя
@@ -338,15 +347,14 @@ public class ChatHubIntegrationTests : IAsyncLifetime
         Assert.Equal("Delivered", delivery.Status);
     }
 
-    // 6. Сообщения канала: участникам приходит IncomingChannelMessage
+    // 6. Сообщения канала (группа): участникам приходит IncomingChannelMessage
     [Fact]
     public async Task ChannelMessages_BroadcastToMembers()
     {
         var (ownerId, ownerToken) = RegisterAndIssue("ch-owner@test.local", "Pass1234!", "Owner", "PKO");
         var (memberId, memberToken) = RegisterAndIssue("ch-member@test.local", "Pass1234!", "Member", "PKM");
-        _db.SetUserRole(ownerId, "Manager");
 
-        string channelId = _db.CreateChannel("Канал рассылки", ownerId)!;
+        string channelId = _db.CreateChannel("Канал рассылки", ownerId, "Group")!;
         _db.AddChannelMemberToChannel(channelId, memberId);
 
         await using var ownerClient = CreateConnection();
@@ -386,6 +394,87 @@ public class ChatHubIntegrationTests : IAsyncLifetime
         Assert.Equal(channelId, received.ChannelId);
         Assert.Equal(ownerId, received.SenderId);
         Assert.Equal("ch-ciphertext", received.EncryptedData?.Ciphertext);
+    }
+
+    // 6b. Канал-трансляция: обычный участник не может публиковать (сообщение отбрасывается);
+    //     назначение админа владельцем разблокирует публикацию; роль владельца изменить нельзя
+    [Fact]
+    public async Task BroadcastChannel_MemberCannotPost_AdminAppointmentUnlocks()
+    {
+        var (ownerId, ownerToken) = RegisterAndIssue("bc-owner@test.local", "Pass1234!", "Owner", "PKO");
+        var (memberId, memberToken) = RegisterAndIssue("bc-member@test.local", "Pass1234!", "Member", "PKM");
+
+        string channelId = _db.CreateChannel("Канал трансляции", ownerId, "Channel")!;
+        _db.AddChannelMemberToChannel(channelId, memberId);
+
+        await using var ownerClient = CreateConnection();
+        await ownerClient.StartAsync();
+        await AwaitEventAsync<HelloResponsePayload>(
+            ownerClient,
+            "HelloResponse",
+            () => ownerClient.SendAsync("Hello", new HelloPayload { Token = ownerToken }));
+
+        await using var memberClient = CreateConnection();
+        await memberClient.StartAsync();
+        await AwaitEventAsync<HelloResponsePayload>(
+            memberClient,
+            "HelloResponse",
+            () => memberClient.SendAsync("Hello", new HelloPayload { Token = memberToken }));
+
+        SendChannelMessagePayload Message(string id) => new()
+        {
+            ChannelId = channelId,
+            MessageId = id,
+            ChainIteration = 0,
+            EncryptedData = new EncryptedData { Nonce = "n", Ciphertext = "c", Tag = "t" },
+            ContentType = "Text"
+        };
+
+        // 1. Member (не Owner/Admin) публикует -> сервер молча отбрасывает
+        await memberClient.SendAsync("SendChannelMessage", Message("bc-member-dropped"));
+
+        // 2. Владелец публикует -> Member получает именно его сообщение (не своё)
+        var incomingTcs = new TaskCompletionSource<IncomingChannelMessagePayload>(TaskCreationOptions.RunContinuationsAsynchronously);
+        memberClient.On<IncomingChannelMessagePayload>("IncomingChannelMessage", payload => incomingTcs.TrySetResult(payload));
+
+        await ownerClient.SendAsync("SendChannelMessage", Message("bc-owner-post"));
+        var received = await incomingTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("bc-owner-post", received.MessageId);
+        Assert.Equal(ownerId, received.SenderId);
+
+        // 3. Не-владелец не может назначать админов -> Forbidden
+        var forbResp = await memberClient.InvokeAsync<SimpleStatusPayload>(
+            "SetChannelMemberRole",
+            new SetChannelMemberRolePayload { ChannelId = channelId, UserId = memberId, Role = "Admin" });
+        Assert.Equal("Forbidden", forbResp.Status);
+
+        // 4. Владелец назначает Member админом -> Ok, событие ChannelMemberRoleChanged у участника
+        var roleChangedTcs = new TaskCompletionSource<ChannelMemberRoleChangedPayload>(TaskCreationOptions.RunContinuationsAsynchronously);
+        memberClient.On<ChannelMemberRoleChangedPayload>("ChannelMemberRoleChanged", payload => roleChangedTcs.TrySetResult(payload));
+
+        var appointResp = await ownerClient.InvokeAsync<SimpleStatusPayload>(
+            "SetChannelMemberRole",
+            new SetChannelMemberRolePayload { ChannelId = channelId, UserId = memberId, Role = "Admin" });
+        Assert.Equal("Ok", appointResp.Status);
+
+        var roleChanged = await roleChangedTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(memberId, roleChanged.UserId);
+        Assert.Equal("Admin", roleChanged.Role);
+
+        // 5. Теперь админ может публиковать -> владелец получает его сообщение
+        var ownerIncomingTcs = new TaskCompletionSource<IncomingChannelMessagePayload>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ownerClient.On<IncomingChannelMessagePayload>("IncomingChannelMessage", payload => ownerIncomingTcs.TrySetResult(payload));
+
+        await memberClient.SendAsync("SendChannelMessage", Message("bc-admin-post"));
+        var receivedFromAdmin = await ownerIncomingTcs.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("bc-admin-post", receivedFromAdmin.MessageId);
+        Assert.Equal(memberId, receivedFromAdmin.SenderId);
+
+        // 6. Роль владельца изменить нельзя
+        var ownerRoleResp = await ownerClient.InvokeAsync<SimpleStatusPayload>(
+            "SetChannelMemberRole",
+            new SetChannelMemberRolePayload { ChannelId = channelId, UserId = ownerId, Role = "Member" });
+        Assert.Equal("CannotChangeOwnerRole", ownerRoleResp.Status);
     }
 
     // 7. Logout -> токен отозван; забаненный юзер -> Login Banned

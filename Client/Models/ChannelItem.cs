@@ -3,16 +3,48 @@ using System.ComponentModel;
 namespace SecureChat.Client.Models;
 
 /// <summary>
-/// Элемент списка каналов (левая панель, режим «Каналы»).
+/// Элемент списка чатов (левая панель): канал-группа («пишут все») или канал-трансляция
+/// («публикуют владелец и админы»).
 /// </summary>
 public class ChannelItem : INotifyPropertyChanged
 {
     private string _name = "";
     private string _subtitle = "";
+    private string _type = "Group";        // "Group" | "Channel"
+    private string _myRole = "Member";     // "Owner" | "Admin" | "Member" — моя роль в этом чате
 
     public string Id { get; set; } = "";
     public int OwnerId { get; set; }
-    public bool IsOwner { get; set; }
+
+    private bool _isOwner;
+    public bool IsOwner
+    {
+        get => _isOwner;
+        set { _isOwner = value; OnPropertyChanged(nameof(IsOwner)); OnPropertyChanged(nameof(CanPost)); }
+    }
+
+    /// <summary>Тип чата: "Group" (пишут все) или "Channel" (трансляция).</summary>
+    public string Type
+    {
+        get => _type;
+        set { _type = value; OnPropertyChanged(nameof(Type)); OnPropertyChanged(nameof(IsBroadcast)); OnPropertyChanged(nameof(CanPost)); }
+    }
+
+    /// <summary>Моя роль в чате; приходит с сервера (ChannelDto.MyRole) и обновляется событием ChannelMemberRoleChanged.</summary>
+    public string MyRole
+    {
+        get => _myRole;
+        set { _myRole = value; OnPropertyChanged(nameof(MyRole)); OnPropertyChanged(nameof(CanPost)); OnPropertyChanged(nameof(IsChannelManager)); }
+    }
+
+    /// <summary>Трансляция: публиковать могут только владелец и админы.</summary>
+    public bool IsBroadcast => _type == "Channel";
+
+    /// <summary>Могу ли я публиковать в этот чат.</summary>
+    public bool CanPost => !IsBroadcast || _isOwner || _myRole is "Owner" or "Admin";
+
+    /// <summary>Менеджер чата (управление участниками, ротация ключа).</summary>
+    public bool IsChannelManager => _isOwner || _myRole is "Owner" or "Admin";
 
     public string Name
     {

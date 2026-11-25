@@ -25,8 +25,14 @@ public partial class ChannelCreationViewModel : ObservableObject
     [ObservableProperty] private string _channelName = "";
     [ObservableProperty] private string _searchQuery = "";
 
+    /// <summary>Тип чата: false — «Группа» (пишут все), true — «Канал» (трансляция: публикуют владелец и админы).</summary>
+    [ObservableProperty] private bool _isBroadcast;
+
     /// <summary>ID выбранных участников (для MainViewModel после закрытия диалога).</summary>
     public List<int> SelectedMemberIds => AllItems.Where(i => i.IsSelected).Select(i => i.Id).ToList();
+
+    /// <summary>Тип создаваемого чата для CreateChannelPayload ("Group" | "Channel").</summary>
+    public string ChannelType => IsBroadcast ? "Channel" : "Group";
 
     /// <summary>Валидация пройдена — представление закрывает окно с DialogResult=true.</summary>
     public event EventHandler? ConfirmRequested;

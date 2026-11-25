@@ -52,10 +52,12 @@
   <data name="MiUnban" xml:space="preserve"><value>Разблокировать выбранного...</value></data>
   <data name="MiChangeRole" xml:space="preserve"><value>Сменить роль выбранного...</value></data>
   <data name="MiAuditLog" xml:space="preserve"><value>Журнал аудита...</value></data>
-  <data name="MiCreateChannel" xml:space="preserve"><value>Создать канал...</value></data>
-  <data name="CreateChannelTooltip" xml:space="preserve"><value>Создать канал</value></data>
+  <data name="MiCreateChannel" xml:space="preserve"><value>Создать канал или группу...</value></data>
+  <data name="CreateChannelTooltip" xml:space="preserve"><value>Создать канал или группу</value></data>
   <data name="MiAddMember" xml:space="preserve"><value>Добавить участника...</value></data>
   <data name="MiRemoveMember" xml:space="preserve"><value>Удалить участника...</value></data>
+  <data name="MiAppointAdmin" xml:space="preserve"><value>Назначить админом канала...</value></data>
+  <data name="MiRevokeAdmin" xml:space="preserve"><value>Снять админа канала...</value></data>
   <data name="MiRefreshChannels" xml:space="preserve"><value>Обновить список</value></data>
   <data name="MiText" xml:space="preserve"><value>Текущий чат в текстовый файл...</value></data>
   <data name="MiConsole" xml:space="preserve"><value>Текущий чат в консоль...</value></data>
@@ -67,6 +69,9 @@
   <data name="SendTooltip" xml:space="preserve"><value>Отправить (Ctrl+Enter)</value></data>
   <data name="SelectRecipient" xml:space="preserve"><value>Выберите получателя</value></data>
   <data name="SelectChannel" xml:space="preserve"><value>Выберите канал</value></data>
+  <data name="ChannelKindChannel" xml:space="preserve"><value>Канал</value></data>
+  <data name="ChannelKindGroup" xml:space="preserve"><value>Группа</value></data>
+  <data name="ChannelReadOnlyHint" xml:space="preserve"><value>Публикация доступна только владельцу и администраторам канала.</value></data>
   <data name="SelectChatUser" xml:space="preserve"><value>Выберите пользователя в списке контактов.</value></data>
   <data name="NoGroupKey" xml:space="preserve"><value>Ключ канала ещё не получен — дождитесь доставки от владельца.</value></data>
   <data name="MessageTooLong" xml:space="preserve"><value>Сообщение слишком длинное: максимум 4000 символов.</value></data>

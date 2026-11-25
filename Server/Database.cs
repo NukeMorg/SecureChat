@@ -133,8 +133,12 @@ public class Database : IDatabase
         {
             ApplyV4(conn); // сессии: plaintext-токены → JWT (ключ jti)
         }
+        if (version < 5)
+        {
+            ApplyV5(conn); // роль Manager удалена; каналы различают Группа/Канал (трансляция)
+        }
 
-        SetUserVersion(conn, Math.Max(version, 4));
+        SetUserVersion(conn, Math.Max(version, 5));
     }
 
     /// <summary>Миграция v3: переименование роли HR → Manager во всех данных.</summary>
@@ -164,6 +168,24 @@ public class Database : IDatabase
             );";
         cmd.ExecuteNonQuery();
         Log.Information("Sessions migrated to JWT (jti) schema");
+    }
+
+    /// <summary>
+    /// Миграция v5: роль Manager (и легаси-HR) удалена — пользователи понижены до Employee;
+    /// каналы различают тип: 'Group' (пишут все участники) / 'Channel' (публикуют владелец и админы).
+    /// Существующие каналы становятся группами — поведение не меняется.
+    /// </summary>
+    private void ApplyV5(SqliteConnection conn)
+    {
+        using (var roles = conn.CreateCommand())
+        {
+            roles.CommandText = "UPDATE Clients SET Role = 'Employee' WHERE Role IN ('Manager', 'HR');";
+            int rows = roles.ExecuteNonQuery();
+            Log.Information("Role Manager demoted to Employee for {Count} clients", rows);
+        }
+
+        TryAddColumn(conn, "Channels", "Type", "TEXT NOT NULL DEFAULT 'Group'");
+        Log.Information("Channels extended with Type column (default 'Group')");
     }
 
     /// <summary>
@@ -972,20 +994,24 @@ public class Database : IDatabase
 
     // ---------- Каналы ----------
 
-    /// <summary>Создание канала; возвращает null, если имя занято.</summary>
-    public string? CreateChannel(string name, int ownerId)
+    /// <summary>
+    /// Создание чата; type — 'Group' (пишут все) или 'Channel' (трансляция: публикуют владелец и админы).
+    /// Возвращает null, если имя занято.
+    /// </summary>
+    public string? CreateChannel(string name, int ownerId, string type)
     {
         using var conn = new SqliteConnection(cs);
         conn.Open();
         var cmd = conn.CreateCommand();
         cmd.CommandText = @"
-            INSERT INTO Channels (Id, Name, OwnerId, CreatedAt)
-            VALUES (@id, @name, @owner, @time);";
+            INSERT INTO Channels (Id, Name, OwnerId, CreatedAt, Type)
+            VALUES (@id, @name, @owner, @time, @type);";
         string channelId = Guid.NewGuid().ToString();
         cmd.Parameters.AddWithValue("@id", channelId);
         cmd.Parameters.AddWithValue("@name", name);
         cmd.Parameters.AddWithValue("@owner", ownerId);
         cmd.Parameters.AddWithValue("@time", DateTime.UtcNow.ToString("o"));
+        cmd.Parameters.AddWithValue("@type", type);
         try
         {
             cmd.ExecuteNonQuery();
@@ -1004,7 +1030,7 @@ public class Database : IDatabase
         member.Parameters.AddWithValue("@time", DateTime.UtcNow.ToString("o"));
         member.ExecuteNonQuery();
 
-        Log.Debug("Channel created channelId={ChannelId} ownerId={OwnerId}", channelId, ownerId);
+        Log.Debug("Channel created channelId={ChannelId} ownerId={OwnerId} type={Type}", channelId, ownerId, type);
         return channelId;
     }
 
@@ -1037,6 +1063,42 @@ public class Database : IDatabase
         cmd.Parameters.AddWithValue("@id", channelId);
         var result = cmd.ExecuteScalar();
         return result == null ? null : Convert.ToInt32(result);
+    }
+
+    /// <summary>Тип чата: 'Group' или 'Channel' (трансляция).</summary>
+    public string GetChannelType(string channelId)
+    {
+        using var conn = new SqliteConnection(cs);
+        conn.Open();
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT COALESCE(Type, 'Group') FROM Channels WHERE Id = @id";
+        cmd.Parameters.AddWithValue("@id", channelId);
+        return cmd.ExecuteScalar() as string ?? "Group";
+    }
+
+    /// <summary>Роль пользователя в канале ('Owner'|'Admin'|'Member'); null — не участник.</summary>
+    public string? GetChannelMemberRole(string channelId, int userId)
+    {
+        using var conn = new SqliteConnection(cs);
+        conn.Open();
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT Role FROM ChannelMembers WHERE ChannelId = @c AND UserId = @u";
+        cmd.Parameters.AddWithValue("@c", channelId);
+        cmd.Parameters.AddWithValue("@u", userId);
+        return cmd.ExecuteScalar() as string;
+    }
+
+    /// <summary>Назначение/снятие админа канала (роль 'Admin' | 'Member').</summary>
+    public void SetChannelMemberRole(string channelId, int userId, string role)
+    {
+        using var conn = new SqliteConnection(cs);
+        conn.Open();
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = "UPDATE ChannelMembers SET Role = @role WHERE ChannelId = @c AND UserId = @u";
+        cmd.Parameters.AddWithValue("@role", role);
+        cmd.Parameters.AddWithValue("@c", channelId);
+        cmd.Parameters.AddWithValue("@u", userId);
+        cmd.ExecuteNonQuery();
     }
 
     public bool IsChannelMember(string channelId, int userId)
@@ -1096,7 +1158,8 @@ public class Database : IDatabase
         var cmd = conn.CreateCommand();
         cmd.CommandText = @"
             SELECT c.Id, c.Name, c.OwnerId, COALESCE(u.UserName, 'User'),
-                   (SELECT COUNT(*) FROM ChannelMembers m WHERE m.ChannelId = c.Id)
+                   (SELECT COUNT(*) FROM ChannelMembers mm WHERE mm.ChannelId = c.Id),
+                   COALESCE(c.Type, 'Group'), m.Role
             FROM Channels c
             JOIN ChannelMembers m ON m.ChannelId = c.Id AND m.UserId = @u
             LEFT JOIN Clients u ON u.Id = c.OwnerId
@@ -1111,7 +1174,9 @@ public class Database : IDatabase
                 Name = reader.GetString(1),
                 OwnerId = reader.GetInt32(2),
                 OwnerName = reader.GetString(3),
-                MembersCount = (int)reader.GetInt64(4)
+                MembersCount = (int)reader.GetInt64(4),
+                Type = reader.GetString(5),
+                MyRole = reader.GetString(6)
             });
         }
         return list;

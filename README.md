@@ -4,7 +4,7 @@
 
 - **Транспорт:** SignalR (`/hub`), авто-реконнект 1с→30с, статусы `Sent → Delivered → Read`
 - **Крипто-стек (единый, без внешних крипто-библиотек):** RSA-2048 + AES-256-GCM + HMAC-SHA256
-- **Роли:** `Admin` / `Manager` (внутренний код роли) / `Employee`
+- **Роли:** `Admin` / `Employee` (создание чатов доступно всем; каналы-трансляции публикуют владелец и админы канала)
 - **Логи:** всегда English, `InvariantCulture`, ISO 8601 UTC; аудит — файл + таблица `AuditLog` (append-only)
 - **Документация:** только этот `README.md`
 
@@ -22,7 +22,7 @@ SecureChat.slnx
 │                                   #   Auth/ (JwtTokenService, SessionRepository)
 ├── Client/                         # WPF MVVM: View/ (окна, WindowFactory), ViewModels/,
 │                                   #   Models/, сервисы (Network, ConfigService/DPAPI, DialogService)
-└── Tests/SecureChat.Tests          # xUnit: 198 тестов (валидаторы, крипто, security, round-trip)
+└── Tests/SecureChat.Tests          # xUnit: 210 тестов (валидаторы, крипто, security, round-trip)
 ```
 
 - **Клиент** — WPF MVVM (`CommunityToolkit.Mvvm`, `ObservableObject`/`RelayCommand`): состояние и команды — в `ViewModels/`, окна — в `View/`; ViewModel не знает о представлениях — окна создаёт `WindowFactory` через `IWindowFactory`, диалоги идут через `IDialogService`. View-код хранит только печать, диалоги файлов и фокус. Тёмная/светлая темы (`Themes/*.xaml`, `DynamicResource`).
@@ -33,7 +33,7 @@ SecureChat.slnx
 
 **Direct:** сессионный AES-ключ диалога шифруется RSA-2048 получателю (`EncryptedKey`) и себе (`EncryptedKeySelf` — расшифровка своей истории). Сообщение — AES-256-GCM.
 
-**Channel:** `GroupKey` (32 байта CSPRNG) генерируется Owner локально и передаётся каждому участнику через 1-1 E2E (RSA + AES-GCM) — `GroupKeyDelivery`. Сервер хранит только RSA-блоки (`ChannelKeys`) для восстановления после перезапуска клиента, **открытый ключ серверу недоступен**.
+**Channel:** `GroupKey` (32 байта CSPRNG) генерируется Owner локально и передаётся каждому участнику через 1-1 E2E (RSA + AES-GCM) — `GroupKeyDelivery`. Сервер хранит только RSA-блоки (`ChannelKeys`) для восстановления после перезапуска клиента, **открытый ключ серверу недоступен**. Чаты бывают двух типов (столбец `Channels.Type`): **группа** — пишут все участники, **канал** (трансляция) — публикуют только владелец и назначенные им админы канала (проверка на сервере по метаданным `SenderId`/`Role`, E2E не нарушается); состав/роли участников меняют менеджеры канала (владелец/админы) или серверный Admin — смена ролей не меняет состав, поэтому ротация ключа не требуется.
 
 **Sender Keys ratchet (HMAC-SHA256):**
 ```
@@ -49,24 +49,24 @@ ChainKey(i+1)     = HMAC-SHA256(ChainKey(i), 0x01)
 
 | Таблица | Назначение |
 |---|---|
-| `Clients` | Id, Email (uniq), PasswordHash (BCrypt), Salt (легаси), PublicKey, UserName, **Role** (`Admin`/`Manager`/`Employee`), **IsActive**, **Status**, **AvatarPath** |
+| `Clients` | Id, Email (uniq), PasswordHash (BCrypt), Salt (легаси), PublicKey, UserName, **Role** (`Admin`/`Employee`), **IsActive**, **Status**, **AvatarPath** |
 | `Sessions` | Jti (ключ сессии из JWT), UserId, CreatedAt, **ExpiresAt** (7 дней) |
 | `EmailVerifications` | Код подтверждения (TTL 10 мин), single-use |
 | `EmailRateLimits` | 3 письма / 15 мин на email |
 | `LoginAttempts` | Неудачные входы: 5 / 15 мин на email ИЛИ IP |
 | `Messages` | MessageId (uniq), SenderId, ReceiverId (Direct) / **ChannelId** (канал), EncryptedKey(+Self), Nonce/Ciphertext/Tag, ContentType, FileName/Size, **ChainIteration**, **ReplyToMessageId**, **IsEdited/EditedAt**, **DeletedAt**, Timestamp (ISO 8601 UTC), Status |
 | `Contacts` | Симметричная пара (UserId, ContactId) |
-| `Channels` / `ChannelMembers` | Id (GUID), Name (uniq), OwnerId; участники (Role: Owner/Member) |
+| `Channels` / `ChannelMembers` | Id (GUID), Name (uniq), OwnerId, **Type** (`Group` — пишут все / `Channel` — трансляция: публикуют владелец и админы); участники (Role: Owner/Admin/Member) |
 | `ChannelKeys` | Зашифрованные RSA-копии GroupKey per member (Version) |
 | `AuditLog` | **Append-only** (триггеры запрещают UPDATE/DELETE): Timestamp UTC, ActorId, Action, TargetId, Result, IpAddress |
 
-Миграции идемпотентны: v1 (роли/аудит), v2 (каналы), v3 (HR→Manager), v4 (сессии: plaintext-токены → JWT, ключ `jti`).
+Миграции идемпотентны: v1 (роли/аудит), v2 (каналы), v3 (HR→Manager), v4 (сессии: plaintext-токены → JWT, ключ `jti`), v5 (роль Manager удалена → Employee; каналы различают `Group`/`Channel`).
 
 ## 3. Протокол обмена (SignalR, `/hub`)
 
-**Client → Server (хаб-методы):** `SendEmailCode`, `Login`, `RegisterAccount`, `Hello` (только по JWT), `Logout`, `SendMessage`, `Ack(Delivered/Read)`, `GetHistory` (курсор 50), `GetContacts`, `GetPublicKey`, `GetUserInfo`, `AddContact`, `UpdateProfile`, `UpdateStatus`, `UploadAvatar`, `GetUserProfile`, `ChangePassword`, `EditMessage` (Direct, окно 15 мин), `DeleteMessage` (soft), `BanUser`/`UnbanUser`/`ChangeRole`/`GetAuditLog` (Admin), `CreateChannel`/`GetChannels`/`GetChannelMembers`/`JoinChannel`/`LeaveChannel`/`AddChannelMember`/`RemoveChannelMember` (Manager/Admin), `SendGroupKeyDelivery`, `SendChannelKeyRotated`, `SendChannelMessage`, `GetChannelHistory`.
+**Client → Server (хаб-методы):** `SendEmailCode`, `Login`, `RegisterAccount`, `Hello` (только по JWT), `Logout`, `SendMessage`, `Ack(Delivered/Read)`, `GetHistory` (курсор 50), `GetContacts`, `GetPublicKey`, `GetUserInfo`, `AddContact`, `UpdateProfile`, `UpdateStatus`, `UploadAvatar`, `GetUserProfile`, `ChangePassword`, `EditMessage` (Direct, окно 15 мин), `DeleteMessage` (soft; в каналах — также менеджеру канала), `BanUser`/`UnbanUser`/`ChangeRole`/`GetAuditLog` (Admin), `CreateChannel` (любой пользователь; тип `Group`/`Channel`), `GetChannels`/`GetChannelMembers`/`JoinChannel`/`LeaveChannel`/`AddChannelMember`/`RemoveChannelMember`/`SetChannelMemberRole` (менеджеры канала: владелец/админы; серверный Admin — для починки), `SendGroupKeyDelivery`, `SendChannelKeyRotated`, `SendChannelMessage` (в `Channel` — только владелец/админы), `GetChannelHistory`.
 
-**Server → Client (события):** `IncomingMessage`, `IncomingChannelMessage`, `DeliveryStatus`, `UserOnline/Offline`, `ContactList`, `PublicKeyResponse`, `UserInfoResponse`, `UserProfileUpdated`, `AddContactResponse`, `SendEmailCodeResponse`, `LoginResponse`, `RegisterAccountResponse`, `HelloResponse`, `LogoutResponse`, `Error`, `Banned`, `GroupKeyDelivery`, `ChannelKeyRotated`, `ChannelMemberAdded/Removed`, `MessageEdited`, `MessageDeleted`.
+**Server → Client (события):** `IncomingMessage`, `IncomingChannelMessage`, `DeliveryStatus`, `UserOnline/Offline`, `ContactList`, `PublicKeyResponse`, `UserInfoResponse`, `UserProfileUpdated`, `AddContactResponse`, `SendEmailCodeResponse`, `LoginResponse`, `RegisterAccountResponse`, `HelloResponse`, `LogoutResponse`, `Error`, `Banned`, `GroupKeyDelivery`, `ChannelKeyRotated`, `ChannelMemberAdded/Removed/RoleChanged`, `MessageEdited`, `MessageDeleted`.
 
 Ответы `GetHistory`, `GetChannelHistory`, `GetUserProfile`, `GetAuditLog` и статусы мутаций (`EditMessage`, `DeleteMessage`, `ChangePassword`, `UpdateProfile`, операции с каналами и др.) возвращаются как результат вызова хаб-метода (typed payload), а не событием.
 

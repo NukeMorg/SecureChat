@@ -41,6 +41,7 @@ public class NetworkService
     public event Action<ChannelKeyRotatedPayload>? OnChannelKeyRotated;
     public event Action<ChannelMemberAddedPayload>? OnChannelMemberAdded;
     public event Action<ChannelMemberRemovedPayload>? OnChannelMemberRemoved;
+    public event Action<ChannelMemberRoleChangedPayload>? OnChannelMemberRoleChanged;
     public event Action<IncomingChannelMessagePayload>? OnIncomingChannelMessage;
     public event Action<MessageEditedPayload>? OnMessageEdited;
     public event Action<MessageDeletedPayload>? OnMessageDeleted;
@@ -189,6 +190,9 @@ public class NetworkService
     public Task<SimpleStatusPayload?> RemoveChannelMemberAsync(RemoveChannelMemberPayload payload) =>
         InvokeWithResultAsync("RemoveChannelMember", payload);
 
+    public Task<SimpleStatusPayload?> SetChannelMemberRoleAsync(SetChannelMemberRolePayload payload) =>
+        InvokeWithResultAsync("SetChannelMemberRole", payload);
+
     public Task SendGroupKeyDeliveryAsync(GroupKeyDeliveryPayload payload) =>
         InvokeAsync("SendGroupKeyDelivery", payload);
 
@@ -304,6 +308,7 @@ public class NetworkService
         hub.On<ChannelKeyRotatedPayload>("ChannelKeyRotated", p => OnChannelKeyRotated?.Invoke(p));
         hub.On<ChannelMemberAddedPayload>("ChannelMemberAdded", p => OnChannelMemberAdded?.Invoke(p));
         hub.On<ChannelMemberRemovedPayload>("ChannelMemberRemoved", p => OnChannelMemberRemoved?.Invoke(p));
+        hub.On<ChannelMemberRoleChangedPayload>("ChannelMemberRoleChanged", p => OnChannelMemberRoleChanged?.Invoke(p));
         hub.On<IncomingChannelMessagePayload>("IncomingChannelMessage", p => OnIncomingChannelMessage?.Invoke(p));
         hub.On<MessageEditedPayload>("MessageEdited", p => OnMessageEdited?.Invoke(p));
         hub.On<MessageDeletedPayload>("MessageDeleted", p => OnMessageDeleted?.Invoke(p));

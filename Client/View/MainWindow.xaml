@@ -75,7 +75,18 @@
                     </Grid.ColumnDefinitions>
                     <TextBlock Text="#" FontWeight="Bold" FontSize="14" Margin="0,0,8,0"
                                VerticalAlignment="Center"
-                               Foreground="{DynamicResource StatusForeground}"/>
+                               Foreground="{DynamicResource StatusForeground}">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Text" Value="#"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsBroadcast}" Value="True">
+                                        <Setter Property="Text" Value="📣"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
                     <StackPanel Grid.Column="1">
                         <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13"/>
                         <TextBlock Text="{Binding Subtitle}" FontSize="11"
@@ -158,17 +169,22 @@
                 <MenuItem Header="{Binding [MiWord], Source={x:Static local:LocalizationSource.Instance}}" Command="{Binding ExportWordCommand}"/>
             </MenuItem>
 
-            <!-- Каналы (создание и участники — только HR/Admin) -->
+            <!-- Каналы: создание доступно всем; управление участниками — менеджерам выбранного канала -->
             <MenuItem Header="{Binding [MenuChannels], Source={x:Static local:LocalizationSource.Instance}}">
                 <MenuItem Header="{Binding [MiCreateChannel], Source={x:Static local:LocalizationSource.Instance}}"
-                          Command="{Binding CreateChannelCommand}"
-                          Visibility="{Binding IsHrVisible, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                          Command="{Binding CreateChannelCommand}"/>
                 <MenuItem Header="{Binding [MiAddMember], Source={x:Static local:LocalizationSource.Instance}}"
                           Command="{Binding AddChannelMemberCommand}"
-                          Visibility="{Binding IsHrVisible, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                          Visibility="{Binding CanManageSelectedChannel, Converter={StaticResource BoolToVisibilityConverter}}"/>
                 <MenuItem Header="{Binding [MiRemoveMember], Source={x:Static local:LocalizationSource.Instance}}"
                           Command="{Binding RemoveChannelMemberCommand}"
-                          Visibility="{Binding IsHrVisible, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                          Visibility="{Binding CanManageSelectedChannel, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                <MenuItem Header="{Binding [MiAppointAdmin], Source={x:Static local:LocalizationSource.Instance}}"
+                          Command="{Binding AppointChannelAdminCommand}"
+                          Visibility="{Binding CanAppointAdmins, Converter={StaticResource BoolToVisibilityConverter}}"/>
+                <MenuItem Header="{Binding [MiRevokeAdmin], Source={x:Static local:LocalizationSource.Instance}}"
+                          Command="{Binding RevokeChannelAdminCommand}"
+                          Visibility="{Binding CanAppointAdmins, Converter={StaticResource BoolToVisibilityConverter}}"/>
                 <Separator/>
                 <MenuItem Header="{Binding [MiRefreshChannels], Source={x:Static local:LocalizationSource.Instance}}" Command="{Binding RefreshChannelsListCommand}"/>
             </MenuItem>
@@ -245,13 +261,12 @@
                         </ListBox.ItemContainerStyle>
                     </ListBox>
 
-                    <!-- Круглая кнопка создания канала: левый нижний угол панели (видна только HR/Admin) -->
+                    <!-- Круглая кнопка создания канала/группы: левый нижний угол панели (доступна всем) -->
                     <Button x:Name="ChannelCreateButton" Grid.Row="3"
                             Width="36" Height="36"
                             BorderThickness="0" Cursor="Hand"
                             HorizontalAlignment="Left" Margin="4,6,0,1"
                             Command="{Binding CreateChannelCommand}"
-                            Visibility="{Binding IsHrVisible, Converter={StaticResource BoolToVisibilityConverter}}"
                             ToolTip="{Binding [CreateChannelTooltip], Source={x:Static local:LocalizationSource.Instance}}">
                         <Button.Template>
                             <ControlTemplate TargetType="Button">
@@ -406,13 +421,13 @@
                 </Border>
 
                 <Border Grid.Row="3" Background="{DynamicResource InputAreaBackground}" CornerRadius="8" Padding="5" Margin="0,5,0,0">
-                    <Grid>
+                    <Grid IsEnabled="{Binding CanPostToSelected}">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <Button Content="📎" Command="{Binding AttachFileCommand}" 
+                        <Button Content="📎" Command="{Binding AttachFileCommand}"
                                 Background="Transparent" Foreground="{DynamicResource ForegroundColor}" BorderThickness="0"
                                 Width="35" Height="35" FontSize="16" Margin="5"/>
                         <TextBox x:Name="MessageTextBox" Grid.Column="1"
@@ -426,6 +441,21 @@
                                 Background="#FF1E88E5" Foreground="White" BorderThickness="0"
                                 Width="40" Height="40" FontSize="18" Margin="5"
                                 ToolTip="{Binding [SendTooltip], Source={x:Static local:LocalizationSource.Instance}}"/>
+                        <!-- Подсказка для читателей канала-трансляции (ввод заблокирован) -->
+                        <TextBlock Grid.Column="1" Text="{Binding [ChannelReadOnlyHint], Source={x:Static local:LocalizationSource.Instance}}"
+                                   IsHitTestVisible="False" Margin="10,0" TextWrapping="Wrap"
+                                   VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource StatusForeground}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsChannelReadOnly}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
                     </Grid>
                 </Border>
             </Grid>
