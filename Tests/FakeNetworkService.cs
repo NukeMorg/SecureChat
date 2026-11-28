@@ -7,6 +7,13 @@ namespace SecureChat.Tests;
 /// Фейк транспорта для тестов клиентских сервисов: push-события поднимаются вручную
 /// (Simulate*), исходящие payload'и собираются в списки, запрос-ответ — typed invokes,
 /// ответы задаются словарями/делегатами. Неиспользуемые хаб-методы — нейтральные заглушки.
+///
+/// Осознанные расхождения с реальным NetworkService (тестам их надо учитывать):
+/// 1) события поднимаются синхронно в тестовом потоке, а не из потоков SignalR —
+///    маршалинг в UI-поток (RunOnUi) фейком не проверяется;
+/// 2) ошибки «нет подключения» / транспорта не имитируются автоматически —
+///    включаются тестом через <see cref="SimulatedConnected"/> = false;
+/// 3) SendEmailCodeAsync всегда «Ok», RegisterAccountAsync/LoginAsync — null.
 /// </summary>
 public sealed class FakeNetworkService : INetworkService
 {
@@ -47,9 +54,33 @@ public sealed class FakeNetworkService : INetworkService
     /// <summary>Имитация push-сообщения от сервера (для будущих тестов потоков приёма).</summary>
     public void SimulateIncomingMessage(IncomingMessagePayload payload) => OnIncomingMessage?.Invoke(payload);
 
+    /// <summary>Имитация состояния подключения: false воспроизводит ветки «нет подключения».</summary>
+    public bool SimulatedConnected { get; set; } = true;
+
+    // ---------- Крючки имитации push-событий сервера ----------
+    // Каждое событие интерфейса можно поднять из теста — ветки входящих push'ей
+    // (доставка, редактирование, роли участников, бан) становятся тестируемыми.
+
+    public void SimulateIncomingChannelMessage(IncomingChannelMessagePayload payload) => OnIncomingChannelMessage?.Invoke(payload);
+    public void SimulateDeliveryStatus(DeliveryStatusPayload payload) => OnDeliveryStatus?.Invoke(payload);
+    public void SimulateUserProfileUpdated(UserProfileUpdatedPayload payload) => OnUserProfileUpdated?.Invoke(payload);
+    public void SimulateUserOnline(int userId) => OnUserOnline?.Invoke(userId);
+    public void SimulateUserOffline(int userId) => OnUserOffline?.Invoke(userId);
+    public void SimulateError(string error) => OnError?.Invoke(error);
+    public void SimulateConnected() => OnConnected?.Invoke();
+    public void SimulateDisconnected() => OnDisconnected?.Invoke();
+    public void SimulateBanned(string reason) => OnBanned?.Invoke(reason);
+    public void SimulateGroupKeyDelivery(GroupKeyDeliveryPayload payload) => OnGroupKeyDelivery?.Invoke(payload);
+    public void SimulateChannelKeyRotated(ChannelKeyRotatedPayload payload) => OnChannelKeyRotated?.Invoke(payload);
+    public void SimulateChannelMemberAdded(ChannelMemberAddedPayload payload) => OnChannelMemberAdded?.Invoke(payload);
+    public void SimulateChannelMemberRemoved(ChannelMemberRemovedPayload payload) => OnChannelMemberRemoved?.Invoke(payload);
+    public void SimulateChannelMemberRoleChanged(ChannelMemberRoleChangedPayload payload) => OnChannelMemberRoleChanged?.Invoke(payload);
+    public void SimulateMessageEdited(MessageEditedPayload payload) => OnMessageEdited?.Invoke(payload);
+    public void SimulateMessageDeleted(MessageDeletedPayload payload) => OnMessageDeleted?.Invoke(payload);
+
     // ---------- Подключение ----------
 
-    public bool IsConnected => true;
+    public bool IsConnected => SimulatedConnected;
 
     public Task ConnectAsync(string serverUrl) => Task.CompletedTask;
     public void Disconnect() { }

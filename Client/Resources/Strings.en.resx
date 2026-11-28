@@ -82,4 +82,12 @@
   <data name="UnitBytes" xml:space="preserve"><value>B</value></data>
   <data name="UnitKilobytes" xml:space="preserve"><value>KB</value></data>
   <data name="UnitMegabytes" xml:space="preserve"><value>MB</value></data>
+  <data name="ChannelDialogTitle" xml:space="preserve"><value>Create channel or group</value></data>
+  <data name="ChannelNameLabel" xml:space="preserve"><value>Channel name (1–100 characters)</value></data>
+  <data name="TypeGroupRadio" xml:space="preserve"><value>Group — everyone can post</value></data>
+  <data name="TypeChannelRadio" xml:space="preserve"><value>Channel — owner and admins post</value></data>
+  <data name="TypeChannelHint" xml:space="preserve"><value>In a channel, other members can only read; the owner can appoint admins.</value></data>
+  <data name="ParticipantsLabel" xml:space="preserve"><value>Participants (select from the list or search by name/ID):</value></data>
+  <data name="BtnCreate" xml:space="preserve"><value>Create</value></data>
+  <data name="BtnCancel" xml:space="preserve"><value>Cancel</value></data>
 </root>

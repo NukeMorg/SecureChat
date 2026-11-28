@@ -21,6 +21,8 @@ public static class ProtocolLimits
     public const int EditWindowMinutes = 15;
 
     // ---------- Профиль ----------
+    /// <summary>Максимальная длина email (RFC 5321).</summary>
+    public const int MaxEmailLength = 254;
     public const int MaxUserNameLength = 100;
     public const int MaxStatusLength = 100;
     public const int MaxChannelNameLength = 100;
@@ -53,4 +55,7 @@ public static class ProtocolLimits
     /// <summary>Сообщения (Direct и каналы): окно и лимит на соединение (антиспам).</summary>
     public const int MessageRateWindowSeconds = 10;
     public const int MaxMessagesPerWindow = 30;
+    /// <summary>Создание каналов: окно и лимит на пользователя (анти-сквоттинг уникальных имён).</summary>
+    public const int ChannelCreateWindowMinutes = 60;
+    public const int MaxChannelCreatesPerWindow = 10;
 }

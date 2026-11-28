@@ -75,6 +75,9 @@ public sealed class MessageRepository : IMessageRepository
              ContentType, FileName, FileSize, FileTransferId, Timestamp, Status, EncryptedKeySelf, ReplyToMessageId)
             VALUES (@msgId, @sender, @receiver, @encKey, @nonce, @ct, @tag,
                     @ctype, @fname, @fsize, @ftransfer, @time, @status, @encKeySelf, @replyTo)
+            -- осознанное поведение (закреплено тестом SaveMessage_DuplicateId_DoesNotOverwrite):
+            -- первая запись с MessageId выигрывает, повтор/подделка с тем же id не затирает
+            -- сохранённое сообщение. Клиент при ретрае генерирует новый MessageId.
             ON CONFLICT(MessageId) DO NOTHING;";
         cmd.Parameters.AddWithValue("@msgId", messageId);
         cmd.Parameters.AddWithValue("@sender", senderId);

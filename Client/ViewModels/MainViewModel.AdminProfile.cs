@@ -43,6 +43,13 @@ public partial class MainViewModel
         Detach(); // этот ViewModel больше не получает события сети
         _sessionContext.Clear();
 
+        // singleton-сервисы переживают смену аккаунта — их криптокэши прежней сессии
+        // затираются явна: диалог нового аккаунта не должен шифроваться ключом,
+        // которым владел прежний аккаунт (иначе нарушается попарная изоляция ключей)
+        _dialogManager.ClearSessionKeys();
+        _channelCrypto.Reset();
+        _publicKeys.Clear();
+
         var app = (App)Application.Current;
         app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
         var oldMain = app.MainWindow;

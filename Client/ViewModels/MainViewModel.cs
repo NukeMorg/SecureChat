@@ -37,7 +37,6 @@ public partial class MainViewModel : ObservableObject
     private readonly ObservableCollection<ChannelItem> _channels = new();
     private readonly Dictionary<string, ObservableCollection<DialogMessage>> _allChannelMessages = new();
     private readonly Dictionary<string, Dictionary<int, string>> _channelMemberNames = new();
-    private readonly Dictionary<string, Dictionary<int, string>> _channelMemberRoles = new();
     private readonly HashSet<string> _loadedChannelIds = new();
     private readonly Dictionary<int, bool> _directHasMore = new();
     private readonly Dictionary<int, string> _oldestDirectTimestamp = new();
@@ -71,7 +70,6 @@ public partial class MainViewModel : ObservableObject
     private string _role;
 
     private int _currentContactId = -1;
-    private Dictionary<int, string> _contactPublicKeys = new();
 
     // Reply: цель ответа — применяется к текущему диалогу/каналу
     private string? _replyToMessageId;

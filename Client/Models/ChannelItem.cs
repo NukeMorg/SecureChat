@@ -41,10 +41,13 @@ public class ChannelItem : INotifyPropertyChanged
     public bool IsBroadcast => _type == "Channel";
 
     /// <summary>Могу ли я публиковать в этот чат.</summary>
-    public bool CanPost => !IsBroadcast || _isOwner || _myRole is "Owner" or "Admin";
+    // роль из ChannelDto.MyRole — единственный источник прав, согласный с серверной
+    // проверкой IsChannelManager (владелец всегда имеет роль "Owner" в ChannelMembers):
+    // флаг _isOwner делал клиентскую проверку шире серверной
+    public bool CanPost => !IsBroadcast || _myRole is "Owner" or "Admin";
 
     /// <summary>Менеджер чата (управление участниками, ротация ключа).</summary>
-    public bool IsChannelManager => _isOwner || _myRole is "Owner" or "Admin";
+    public bool IsChannelManager => _myRole is "Owner" or "Admin";
 
     public string Name
     {

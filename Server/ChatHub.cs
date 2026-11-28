@@ -77,6 +77,8 @@ public partial class ChatHub : Hub
 
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
+        // per-connection бакет антиспама больше не нужен — иначе он живёт вечно
+        _rateLimiter.Reset($"msg:{Context.ConnectionId}");
         if (_registry.Unregister(Context.ConnectionId, out int userId))
         {
             if (exception != null)

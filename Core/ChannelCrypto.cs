@@ -167,6 +167,26 @@ public class ChannelCrypto
         }
     }
 
+    /// <summary>
+    /// Полный сброс состояния (смена аккаунта в клиенте — сервис живёт как singleton):
+    /// GroupKey, версии, ratchet-цепочки и кэш message keys прежней сессии затираются
+    /// и не переходят новому аккаунту.
+    /// </summary>
+    public void Reset()
+    {
+        lock (_lock)
+        {
+            foreach (var key in _groupKeys.Values) Array.Clear(key);
+            _groupKeys.Clear();
+            _keyVersions.Clear();
+            foreach (var state in _ratchets.Values) Array.Clear(state.ChainKey);
+            _ratchets.Clear();
+            foreach (var messageKey in _messageKeys.Values) Array.Clear(messageKey);
+            _messageKeys.Clear();
+            _messageKeyOrder.Clear();
+        }
+    }
+
     // ---------- Внутреннее ----------
 
     private void CatchUp(string channelId, int senderId, RatchetState state, long targetIteration)

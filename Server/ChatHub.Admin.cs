@@ -41,13 +41,17 @@ public partial class ChatHub
         foreach (var connId in targetConns)
             _registry.Unregister(connId, out _);
         if (targetConns.Count > 0)
-            await Clients.All.SendAsync("UserOffline", new OnlineStatusPayload { UserId = p.TargetId });
+            await Clients.AllExcept(targetConns).SendAsync("UserOffline",
+                new OnlineStatusPayload { UserId = p.TargetId });
 
         // при бане — удаление из каналов;
         // Owner каждого канала выполнит ротацию GroupKey по событию ChannelMemberRemoved
         foreach (var channelId in _channels.DeleteUserFromAllChannels(p.TargetId))
         {
-            foreach (var connId in _registry.GetConnections(p.TargetId))
+            // targetConns захвачен ДО Unregister выше: после анрегистрации реестр пуст,
+            // и повторный GetConnections вернул бы пустой список — соединения забаненного
+            // остались бы в группах каналов и продолжали получать шифртекст и метаданные
+            foreach (var connId in targetConns)
                 await Groups.RemoveFromGroupAsync(connId, channelId);
             await Clients.Group(channelId).SendAsync("ChannelMemberRemoved",
                 new ChannelMemberRemovedPayload { ChannelId = channelId, UserId = p.TargetId });

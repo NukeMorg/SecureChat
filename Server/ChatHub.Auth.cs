@@ -189,10 +189,10 @@ public partial class ChatHub
         };
     }
 
-    public Task<SimpleStatusPayload> Logout()
+    public async Task<SimpleStatusPayload> Logout()
     {
         if (_registry.GetUserId(Context.ConnectionId) is not int uid)
-            return Task.FromResult(new SimpleStatusPayload { Status = "Ok" });
+            return new SimpleStatusPayload { Status = "Ok" };
 
         if (Context.Items.TryGetValue(SessionTokenKey, out var tokenObj) && tokenObj is string token)
             _sessions.Revoke(token);
@@ -200,12 +200,31 @@ public partial class ChatHub
         _registry.Unregister(Context.ConnectionId, out _);
         Context.Items.Remove(SessionTokenKey);
 
+        // соединение не рвём принудительно: клиент отключается сам сразу после ответа.
+        // Но выводим его из групп каналов и наблюдаем исключение рассылки —
+        // «мёртвое» соединение не должно получать групповые push'и молча
+        try
+        {
+            foreach (var channelId in _channels.GetUserChannelIds(uid))
+                await Groups.RemoveFromGroupAsync(Context.ConnectionId, channelId);
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "Failed to leave channel groups on logout userId={UserId}", uid);
+        }
+
         _log.ForContext("Audit", true).Information("AUDIT {Action} userId={UserId}", "Logout", uid);
 
-        // соединение не рвём принудительно: клиент отключается сам сразу после ответа,
-        // а связь connectionId→userId уже снята (соединение инертно)
-        return BroadcastUserOffline(uid)
-            .ContinueWith(_ => new SimpleStatusPayload { Status = "Ok" });
+        try
+        {
+            await BroadcastUserOffline(uid);
+        }
+        catch (Exception ex)
+        {
+            _log.Warning(ex, "UserOffline broadcast failed on logout userId={UserId}", uid);
+        }
+
+        return new SimpleStatusPayload { Status = "Ok" };
     }
 
     private Task BroadcastUserOffline(int userId) =>

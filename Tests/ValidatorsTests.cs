@@ -76,6 +76,61 @@ public class ValidatorsTests
         Assert.True(Validators.IsValidMessageText(new string('x', 4000)));
         Assert.False(Validators.IsValidMessageText("bad\x02"));
     }
+
+    // ---------- IsValidRsaPublicKey: в слот публичного ключа не должен попасть приватный ----------
+
+    private static System.Security.Cryptography.RSA NewRsa(int bits) => System.Security.Cryptography.RSA.Create(bits);
+
+    [Fact]
+    public void IsValidRsaPublicKey_AcceptsSpkiPublicKey()
+    {
+        using var rsa = NewRsa(2048);
+        Assert.True(Validators.IsValidRsaPublicKey(rsa.ExportSubjectPublicKeyInfoPem()));
+    }
+
+    [Fact]
+    public void IsValidRsaPublicKey_RejectsPkcs8PrivateKey()
+    {
+        using var rsa = NewRsa(2048);
+        Assert.False(Validators.IsValidRsaPublicKey(rsa.ExportPkcs8PrivateKeyPem()));
+    }
+
+    [Fact]
+    public void IsValidRsaPublicKey_RejectsPkcs1PrivateKey()
+    {
+        using var rsa = NewRsa(2048);
+        Assert.False(Validators.IsValidRsaPublicKey(rsa.ExportRSAPrivateKeyPem()));
+    }
+
+    [Fact]
+    public void IsValidRsaPublicKey_PrivateBodyUnderSpoofedPublicHeader_Rejected()
+    {
+        // подмена заголовка «PRIVATE KEY» → «PUBLIC KEY» не помогает:
+        // тело парсится строго как SubjectPublicKeyInfo, приватная DER-структура отвергается
+        using var rsa = NewRsa(2048);
+        string spoofed = rsa.ExportPkcs8PrivateKeyPem().Replace("PRIVATE KEY", "PUBLIC KEY");
+        Assert.False(Validators.IsValidRsaPublicKey(spoofed));
+    }
+
+    [Fact]
+    public void IsValidRsaPublicKey_RejectsShortKey()
+    {
+        using var rsa = NewRsa(1024);
+        Assert.False(Validators.IsValidRsaPublicKey(rsa.ExportSubjectPublicKeyInfoPem()));
+    }
+
+    [Theory]
+    [InlineData("garbage without pem headers")]
+    [InlineData("-----BEGIN PUBLIC KEY-----\nnot-base64!!!\n-----END PUBLIC KEY-----")]
+    public void IsValidRsaPublicKey_RejectsGarbage(string pem) =>
+        Assert.False(Validators.IsValidRsaPublicKey(pem));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void IsValidRsaPublicKey_RejectsEmpty(string? pem) =>
+        Assert.False(Validators.IsValidRsaPublicKey(pem));
 }
 
 /// <summary>Тесты маскирования PII.</summary>
@@ -226,5 +281,28 @@ public class SafeFileNameTests
         Assert.DoesNotContain(':', safe);
         Assert.DoesNotContain('<', safe);
         Assert.EndsWith(".pdf", safe);
+    }
+
+    // Зарезервированные имена устройств Windows: запись «nul»/«con»/«com1» уходит
+    // в устройство вместо файла на диске — заменяются fallback'ом (регистр не важен,
+    // «nul.txt» тоже зарезервировано: Windows смотрит на stem до первой точки)
+    [Theory]
+    [InlineData("nul")]
+    [InlineData("NUL")]
+    [InlineData("con")]
+    [InlineData("aux")]
+    [InlineData("prn")]
+    [InlineData("com1")]
+    [InlineData("lpt9")]
+    [InlineData("nul.txt")]
+    [InlineData("com7.dat")]
+    public void GetSafeFileName_ReservedDeviceNames_FallBack(string input) =>
+        Assert.Equal("received_file", PathSanitizer.GetSafeFileName(input));
+
+    [Fact]
+    public void GetSafeFileName_RegularNamesPassThrough()
+    {
+        Assert.Equal("report.pdf", PathSanitizer.GetSafeFileName("report.pdf"));
+        Assert.Equal("contribution.docx", PathSanitizer.GetSafeFileName("contribution.docx"));
     }
 }

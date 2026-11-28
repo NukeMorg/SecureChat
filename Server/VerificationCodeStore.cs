@@ -61,19 +61,22 @@ public sealed class VerificationCodeStore : IVerificationCodeStore
             return CodeVerifyResult.Blocked;
         }
 
-        if (!_codes.TryGetValue(key, out var entry)) return CodeVerifyResult.Invalid;
+        // single-use атомарно: entry изымается из словаря ровно одним потоком (TryRemove),
+        // двойного расхода кода при параллельных проверках нет
+        if (!_codes.TryRemove(key, out var entry)) return CodeVerifyResult.Invalid;
 
         if (DateTime.UtcNow > entry.ExpiresAtUtc)
         {
-            _codes.TryRemove(key, out _); // истёкший код изымается
-            return CodeVerifyResult.Expired;
+            return CodeVerifyResult.Expired; // истёкший код изъят
         }
         if (entry.Code != code.Trim())
         {
-            return CodeVerifyResult.Invalid; // код сохраняется — можно повторить попытку в рамках лимита
+            // неверный код: возвращаем entry, чтобы можно было повторить попытку в рамках
+            // лимита; TryAdd — чтобы не затереть код, сохранённый параллельным Save
+            _codes.TryAdd(key, entry);
+            return CodeVerifyResult.Invalid;
         }
 
-        _codes.TryRemove(key, out _);          // успех — single-use
         _rateLimiter.Reset("code:" + key);     // успех сбрасывает счётчик неудач
         return CodeVerifyResult.Valid;
     }

@@ -46,6 +46,8 @@ public class DirectMessageServiceTests
         Assert.Equal("m-1", payload.MessageId);
         Assert.Equal("Text", payload.ContentType);
         Assert.NotNull(payload.EncryptedData);
+        Assert.NotNull(payload.EncryptedKey);
+        Assert.NotNull(payload.EncryptedKeySelf);
 
         // EncryptedKey расшифровывается приватным ключом ПОЛУЧАТЕЛЯ и даёт
         // тот же сессионный ключ, что закэширован у отправителя
@@ -185,10 +187,12 @@ public class DirectMessageServiceTests
     {
         var fx = new Fixture();
         var payload = await fx.Service.ComposeTextAsync(ReceiverId, "你好 🚀", null, "m-4");
+        Assert.NotNull(payload);
+        Assert.NotNull(payload.EncryptedData);
         byte[] sessionKey = fx.Dialogs.GetSessionKey(ReceiverId)!;
 
         string text = fx.Service.DecryptText(sessionKey,
-            payload!.EncryptedData.Nonce, payload.EncryptedData.Ciphertext, payload.EncryptedData.Tag);
+            payload.EncryptedData.Nonce, payload.EncryptedData.Ciphertext, payload.EncryptedData.Tag);
 
         Assert.Equal("你好 🚀", text);
     }
@@ -198,9 +202,11 @@ public class DirectMessageServiceTests
     {
         var fx = new Fixture();
         var payload = await fx.Service.ComposeTextAsync(ReceiverId, "text", null, "m-5");
+        Assert.NotNull(payload);
+        Assert.NotNull(payload.EncryptedData);
         byte[] wrongKey = fx.Crypto.GenerateSessionKey();
 
         Assert.ThrowsAny<Exception>(() => fx.Service.DecryptText(wrongKey,
-            payload!.EncryptedData.Nonce, payload.EncryptedData.Ciphertext, payload.EncryptedData.Tag));
+            payload.EncryptedData.Nonce, payload.EncryptedData.Ciphertext, payload.EncryptedData.Tag));
     }
 }

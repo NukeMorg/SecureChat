@@ -473,4 +473,144 @@ public class ChatHubIntegrationTests : IAsyncLifetime
         var bannedLoginResp = await client2.InvokeAsync<LoginResponsePayload>("Login", new LoginPayload { Email = "ban@test.local", Password = "Pass1234!" });
         Assert.Equal("Banned", bannedLoginResp.Status);
     }
+
+    // 8. Негативные авторизационные сценарии канальной модели: эскалация, иерархия, кросс-канал
+    [Fact]
+    public async Task ChannelAuthorization_NegativeScenarios()
+    {
+        var (ownerId, ownerToken) = RegisterAndIssue("neg-owner@test.local", "Pass1234!", "Owner", "PK1");
+        var (adminId, adminToken) = RegisterAndIssue("neg-admin@test.local", "Pass1234!", "Admin2", "PK2");
+        var (admin2Id, _) = RegisterAndIssue("neg-admin2@test.local", "Pass1234!", "Admin3", "PK3");
+        var (plainId, plainToken) = RegisterAndIssue("neg-plain@test.local", "Pass1234!", "Plain", "PK4");
+        var (outsiderId, outsiderToken) = RegisterAndIssue("neg-outsider@test.local", "Pass1234!", "Outsider", "PK5");
+
+        string channelId = _channels.CreateChannel("Негативный канал", ownerId, "Group")!;
+        _channels.AddChannelMemberToChannel(channelId, adminId);
+        _channels.AddChannelMemberToChannel(channelId, admin2Id);
+        _channels.AddChannelMemberToChannel(channelId, plainId);
+        _channels.SetChannelMemberRole(channelId, adminId, "Admin");
+        _channels.SetChannelMemberRole(channelId, admin2Id, "Admin");
+
+        // отдельный канал, где admin не менеджер (кросс-канальная эскалация)
+        string foreignChannelId = _channels.CreateChannel("Чужой канал", outsiderId, "Group")!;
+
+        await using var ownerClient = CreateConnection();
+        await ownerClient.StartAsync();
+        await ownerClient.InvokeAsync<HelloResponsePayload>("Hello", new HelloPayload { Token = ownerToken });
+
+        await using var adminClient = CreateConnection();
+        await adminClient.StartAsync();
+        await adminClient.InvokeAsync<HelloResponsePayload>("Hello", new HelloPayload { Token = adminToken });
+
+        await using var plainClient = CreateConnection();
+        await plainClient.StartAsync();
+        await plainClient.InvokeAsync<HelloResponsePayload>("Hello", new HelloPayload { Token = plainToken });
+
+        await using var outsiderClient = CreateConnection();
+        await outsiderClient.StartAsync();
+        await outsiderClient.InvokeAsync<HelloResponsePayload>("Hello", new HelloPayload { Token = outsiderToken });
+
+        // 8a. Не-участник не может добавить участника в канал
+        var outsiderAdd = await outsiderClient.InvokeAsync<SimpleStatusPayload>(
+            "AddChannelMember", new AddChannelMemberPayload { ChannelId = channelId, UserId = plainId });
+        Assert.Equal("NotFound", outsiderAdd.Status);
+
+        // 8b. Админ канала не может назначить ещё одного админа (эскалация полномочий)
+        var adminAppointsAdmin = await adminClient.InvokeAsync<SimpleStatusPayload>(
+            "SetChannelMemberRole", new SetChannelMemberRolePayload { ChannelId = channelId, UserId = plainId, Role = "Admin" });
+        Assert.Equal("Forbidden", adminAppointsAdmin.Status);
+
+        // 8c. Админ канала не может снять другого админа (иерархия: только владелец)
+        var adminRemovesAdmin = await adminClient.InvokeAsync<SimpleStatusPayload>(
+            "RemoveChannelMember", new RemoveChannelMemberPayload { ChannelId = channelId, UserId = admin2Id });
+        Assert.Equal("Forbidden", adminRemovesAdmin.Status);
+
+        // 8d. Владельца канала нельзя удалить — даже админом канала
+        var removeOwner = await adminClient.InvokeAsync<SimpleStatusPayload>(
+            "RemoveChannelMember", new RemoveChannelMemberPayload { ChannelId = channelId, UserId = ownerId });
+        Assert.Equal("CannotRemoveOwner", removeOwner.Status);
+
+        // 8e. Даже владелец не может назначить роль "Owner" (белый список Admin|Member;
+        // проверка роли доходит до владельца — админ до неё не доходит и получает Forbidden)
+        var roleOwner = await ownerClient.InvokeAsync<SimpleStatusPayload>(
+            "SetChannelMemberRole", new SetChannelMemberRolePayload { ChannelId = channelId, UserId = adminId, Role = "Owner" });
+        Assert.Equal("InvalidRole", roleOwner.Status);
+
+        // 8f. Обычный участник не может удалять участников
+        var plainRemoves = await plainClient.InvokeAsync<SimpleStatusPayload>(
+            "RemoveChannelMember", new RemoveChannelMemberPayload { ChannelId = channelId, UserId = adminId });
+        Assert.Equal("Forbidden", plainRemoves.Status);
+
+        // 8g. Кросс-канальная эскалация: админ канала A не управляет каналом B.
+        // Цель — владелец чужого канала (он участник, иначе NotFound перехватит раньше),
+        // Forbidden вернётся по проверке IsChannelOwnerLike
+        var crossChannel = await adminClient.InvokeAsync<SimpleStatusPayload>(
+            "SetChannelMemberRole", new SetChannelMemberRolePayload { ChannelId = foreignChannelId, UserId = outsiderId, Role = "Admin" });
+        Assert.Equal("Forbidden", crossChannel.Status);
+
+        // 8h. Смена роли не-участника -> NotFound
+        var targetNotMember = await adminClient.InvokeAsync<SimpleStatusPayload>(
+            "SetChannelMemberRole", new SetChannelMemberRolePayload { ChannelId = channelId, UserId = outsiderId, Role = "Member" });
+        Assert.Equal("NotFound", targetNotMember.Status);
+    }
+
+    // 9. Серверный Admin управляет составом канала без членства (симметрия полномочий)
+    [Fact]
+    public async Task ServerAdmin_ManagesChannelMembership_WithoutMembership()
+    {
+        var (adminId, adminToken) = RegisterAndIssue("srv-admin@test.local", "Pass1234!", "SrvAdmin", "PKA");
+        _users.SetUserRole(adminId, "Admin"); // IsAdmin() перечитывает роль из БД, а не из JWT
+        var (ownerId, _) = RegisterAndIssue("srv-owner@test.local", "Pass1234!", "Owner", "PKO");
+        var (memberId, _) = RegisterAndIssue("srv-member@test.local", "Pass1234!", "Member", "PKM");
+
+        string channelId = _channels.CreateChannel("Канал для починки", ownerId, "Group")!;
+
+        await using var adminClient = CreateConnection();
+        await adminClient.StartAsync();
+        await adminClient.InvokeAsync<HelloResponsePayload>("Hello", new HelloPayload { Token = adminToken });
+
+        // Admin не член канала, но видит состав
+        var members = await adminClient.InvokeAsync<ChannelMembersPayload?>(
+            "GetChannelMembers", new JoinChannelPayload { ChannelId = channelId });
+        Assert.NotNull(members);
+        Assert.Contains(members.Members, m => m.UserId == ownerId && m.Role == "Owner");
+
+        // добавляет участника без членства
+        var addResp = await adminClient.InvokeAsync<SimpleStatusPayload>(
+            "AddChannelMember", new AddChannelMemberPayload { ChannelId = channelId, UserId = memberId });
+        Assert.Equal("Ok", addResp.Status);
+
+        // ...и удаляет его же
+        var removeResp = await adminClient.InvokeAsync<SimpleStatusPayload>(
+            "RemoveChannelMember", new RemoveChannelMemberPayload { ChannelId = channelId, UserId = memberId });
+        Assert.Equal("Ok", removeResp.Status);
+
+        // но владельца удалить нельзя даже серверному Admin
+        var removeOwnerResp = await adminClient.InvokeAsync<SimpleStatusPayload>(
+            "RemoveChannelMember", new RemoveChannelMemberPayload { ChannelId = channelId, UserId = ownerId });
+        Assert.Equal("CannotRemoveOwner", removeOwnerResp.Status);
+    }
+
+    // 10. Лимит создания каналов (анти-сквоттинг уникальных имён)
+    [Fact]
+    public async Task CreateChannel_RateLimited()
+    {
+        var (userId, token) = RegisterAndIssue("rate-create@test.local", "Pass1234!", "Creator", "PK");
+
+        await using var client = CreateConnection();
+        await client.StartAsync();
+        await client.InvokeAsync<HelloResponsePayload>("Hello", new HelloPayload { Token = token });
+
+        // ProtocolLimits.MaxChannelCreatesPerWindow успешных созданий, далее RateLimit
+        for (int i = 0; i < ProtocolLimits.MaxChannelCreatesPerWindow; i++)
+        {
+            var resp = await client.InvokeAsync<CreateChannelResponsePayload>(
+                "CreateChannel", new CreateChannelPayload { Name = $"Канал лимита {i}" });
+            Assert.Equal("Ok", resp.Status);
+        }
+
+        var limited = await client.InvokeAsync<CreateChannelResponsePayload>(
+            "CreateChannel", new CreateChannelPayload { Name = "Канал сверх лимита" });
+        Assert.Equal("RateLimit", limited.Status);
+    }
 }

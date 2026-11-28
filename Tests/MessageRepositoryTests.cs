@@ -47,7 +47,8 @@ public class MessageRepositoryTests : DatabaseTestBase
         Messages.UpdateMessageStatus("m-status-1", "Delivered", receiverId: bob);
 
         var history = Messages.GetHistoryPage(alice, bob, beforeTimestamp: null, limit: 50);
-        Assert.All(history.messages.Where(m => m.MessageId == "m-status-1"), m => Assert.Equal("Delivered", m.Status));
+        // Single, а не Assert.All по Where: пустая выборка не должна проходить «вакуумно»
+        Assert.Equal("Delivered", history.messages.Single(m => m.MessageId == "m-status-1").Status);
     }
 
     [Fact]
@@ -62,7 +63,7 @@ public class MessageRepositoryTests : DatabaseTestBase
         Messages.UpdateMessageStatus("m-ackguard-1", "Delivered", receiverId: mallory);
 
         var history = Messages.GetHistoryPage(alice, bob, beforeTimestamp: null, limit: 50);
-        Assert.All(history.messages.Where(m => m.MessageId == "m-ackguard-1"), m => Assert.Equal("Sent", m.Status));
+        Assert.Equal("Sent", history.messages.Single(m => m.MessageId == "m-ackguard-1").Status);
     }
 
     [Fact]

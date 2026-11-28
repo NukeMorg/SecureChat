@@ -235,24 +235,20 @@ public partial class MainViewModel
 
     private void OnChannelMemberRoleChanged(ChannelMemberRoleChangedPayload p)
     {
-        if (_channelMemberRoles.TryGetValue(p.ChannelId, out var roles))
-            roles[p.UserId] = p.Role;
-
-        // если роль сменили у нас — обновляем элемент списка и права на выбранный чат
+        // если роль сменили у нас — обновляем элемент списка и права на выбранный чат;
+        // сервер шлёт только "Admin"|"Member" — роль владельца защищена CannotChangeOwnerRole
         var channel = _channels.FirstOrDefault(c => c.Id == p.ChannelId);
         if (channel != null && p.UserId == _clientId)
         {
             channel.MyRole = p.Role;
-            if (p.Role == "Owner") channel.IsOwner = true;
         }
         UpdateChannelPermissions();
     }
 
-    /// <summary>Сброс кэша имён/ролей участников канала (после изменения состава или ролей).</summary>
+    /// <summary>Сброс кэша имён участников канала (после изменения состава или ролей).</summary>
     private void InvalidateChannelMembersCache(string channelId)
     {
         _channelMemberNames.Remove(channelId);
-        _channelMemberRoles.Remove(channelId);
     }
 
     /// <summary>Ротация GroupKey — оркестрация в IChannelKeyService (раздача + анонс).</summary>

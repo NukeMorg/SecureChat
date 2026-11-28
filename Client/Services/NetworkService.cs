@@ -23,20 +23,13 @@ public class NetworkService : INetworkService
 
     private static readonly ILogger Log = Serilog.Log.ForContext<NetworkService>();
 
-    public event Action<SendEmailCodeResponsePayload>? OnSendEmailCodeResponse;
+    // события — только push-уведомления сервера; запрос-ответ идёт через typed-методы ниже
     public event Action<IncomingMessagePayload>? OnIncomingMessage;
     public event Action<DeliveryStatusPayload>? OnDeliveryStatus;
-    public event Action<PublicKeyResponsePayload>? OnPublicKeyResponse;
     public event Action<UserProfileUpdatedPayload>? OnUserProfileUpdated;
-    public event Action<UserInfoResponsePayload>? OnUserInfoResponse;
-    public event Action<ContactListPayload>? OnContactList;
     public event Action<string>? OnError;
     public event Action? OnConnected;
     public event Action? OnDisconnected;
-    public event Action<LoginResponsePayload>? OnLoginResponse;
-    public event Action<RegisterAccountResponsePayload>? OnRegisterAccountResponse;
-    public event Action<HelloResponsePayload>? OnHelloResponse;
-    public event Action<AddContactResponsePayload>? OnAddContactResponse;
     public event Action<int>? OnUserOnline;
     public event Action<int>? OnUserOffline;
     public event Action<string>? OnBanned;
@@ -320,7 +313,14 @@ public class NetworkService : INetworkService
             try
             {
                 // новое соединение не аутентифицировано — восстанавливаем сессию
-                await hub.InvokeAsync("Hello", _lastHello);
+                var resp = await hub.InvokeAsync<HelloResponsePayload?>("Hello", _lastHello);
+                if (resp?.Status != "Ok")
+                {
+                    // сессия истекла/отозвана: не автологинимся мёртвым токеном и сообщаем UI
+                    // (раньше сервер слал событие Error{UnknownClient}, теперь ответ typed)
+                    _lastHello = null;
+                    OnError?.Invoke("UnknownClient");
+                }
             }
             catch (Exception ex)
             {

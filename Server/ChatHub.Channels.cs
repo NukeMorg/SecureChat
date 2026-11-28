@@ -40,6 +40,16 @@ public partial class ChatHub
         if (p.Type is not ("Group" or "Channel"))
             return new CreateChannelResponsePayload { Status = "InvalidType" };
 
+        // анти-сквоттинг: имена каналов глобально уникальны, а ошибка NameExists
+        // позволяет probing чужих имён — ограничиваем частоту создания на пользователя
+        if (!_rateLimiter.TryAcquire($"create:{uid}",
+                ProtocolLimits.MaxChannelCreatesPerWindow,
+                TimeSpan.FromMinutes(ProtocolLimits.ChannelCreateWindowMinutes)))
+        {
+            _log.Warning("Channel creation rate limited userId={UserId}", uid);
+            return new CreateChannelResponsePayload { Status = "RateLimit" };
+        }
+
         string? channelId = _channels.CreateChannel(p.Name.Trim(), uid, p.Type);
         if (channelId == null) return new CreateChannelResponsePayload { Status = "NameExists" };
 
@@ -59,8 +69,10 @@ public partial class ChatHub
 
     public Task<ChannelMembersPayload?> GetChannelMembers(JoinChannelPayload? p)
     {
-        if (UserId is not int uid || p == null ||
-            !_channels.ChannelExists(p.ChannelId) || !_channels.IsChannelMember(p.ChannelId, uid))
+        if (UserId is not int uid || p == null || !_channels.ChannelExists(p.ChannelId))
+            return Task.FromResult<ChannelMembersPayload?>(null);
+        // серверный Admin видит состав любого канала (починка); остальные — только свои
+        if (!IsAdmin() && !_channels.IsChannelMember(p.ChannelId, uid))
             return Task.FromResult<ChannelMembersPayload?>(null);
 
         var members = _channels.GetChannelMembers(p.ChannelId);
@@ -102,7 +114,11 @@ public partial class ChatHub
     public async Task<SimpleStatusPayload> AddChannelMember(AddChannelMemberPayload? p)
     {
         if (UserId is not int uid) return new SimpleStatusPayload { Status = "Forbidden" };
-        if (p == null || !_channels.ChannelExists(p.ChannelId) || !_channels.IsChannelMember(p.ChannelId, uid))
+        if (p == null || !_channels.ChannelExists(p.ChannelId))
+            return new SimpleStatusPayload { Status = "NotFound" };
+        // серверный Admin управляет составом без членства (починка, см. README);
+        // прочие должны быть участниками канала
+        if (!IsAdmin() && !_channels.IsChannelMember(p.ChannelId, uid))
             return new SimpleStatusPayload { Status = "NotFound" };
         if (!IsChannelManager(p.ChannelId, uid)) return new SimpleStatusPayload { Status = "Forbidden" };
         if (p.UserId <= 0 || !_users.UserExists(p.UserId))
@@ -130,7 +146,10 @@ public partial class ChatHub
     public async Task<SimpleStatusPayload> RemoveChannelMember(RemoveChannelMemberPayload? p)
     {
         if (UserId is not int uid) return new SimpleStatusPayload { Status = "Forbidden" };
-        if (p == null || !_channels.ChannelExists(p.ChannelId) || !_channels.IsChannelMember(p.ChannelId, uid))
+        if (p == null || !_channels.ChannelExists(p.ChannelId))
+            return new SimpleStatusPayload { Status = "NotFound" };
+        // симметрично AddChannelMember: серверный Admin — без членства, остальные — участники
+        if (!IsAdmin() && !_channels.IsChannelMember(p.ChannelId, uid))
             return new SimpleStatusPayload { Status = "NotFound" };
         if (!IsChannelManager(p.ChannelId, uid)) return new SimpleStatusPayload { Status = "Forbidden" };
         if (!_channels.IsChannelMember(p.ChannelId, p.UserId))
@@ -243,6 +262,9 @@ public partial class ChatHub
         {
             _log.Warning("Channel message dropped: broadcast channel, sender is not Owner/Admin channelId={ChannelId} senderId={SenderId}",
                 p.ChannelId, senderId);
+            // не молчим: без ответа клиент уже показал сообщение как отправленное,
+            // и оно «теряется» до перезапуска
+            await Respond("Error", new SimpleStatusPayload { Status = "Forbidden" });
             return;
         }
 

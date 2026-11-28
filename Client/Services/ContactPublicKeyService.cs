@@ -8,6 +8,9 @@ public interface IContactPublicKeyService
     string? GetCached(int contactId);
     void Set(int contactId, string key);
 
+    /// <summary>Сброс кэша (смена аккаунта — сервис singleton, ключи прежней сессии не живут).</summary>
+    void Clear();
+
     /// <summary>
     /// Ключ контакта: из кэша либо типизированным запросом к серверу.
     /// null — получатель не найден или сервер не ответил.
@@ -37,6 +40,14 @@ public sealed class ContactPublicKeyService : IContactPublicKeyService
         lock (_lock)
         {
             _cache[contactId] = key;
+        }
+    }
+
+    public void Clear()
+    {
+        lock (_lock)
+        {
+            _cache.Clear();
         }
     }
 

@@ -104,10 +104,20 @@ public sealed class DirectMessageService : IDirectMessageService
         byte[]? sessionKey = _dialogs.GetSessionKey(senderId);
         if (encryptedKey == null) return sessionKey;
 
-        byte[] encKey = Convert.FromBase64String(encryptedKey);
-        byte[] decKey = _crypto.RsaDecrypt(SelfKeys.PrivateKeyPem, encKey);
-        _dialogs.SetSessionKey(senderId, decKey);
-        return decKey;
+        try
+        {
+            // EncryptedKey пришёл от другого клиента через сервер и может быть мусором:
+            // исключение не должно вылетать из обработчика входящего сообщения
+            byte[] encKey = Convert.FromBase64String(encryptedKey);
+            byte[] decKey = _crypto.RsaDecrypt(SelfKeys.PrivateKeyPem, encKey);
+            _dialogs.SetSessionKey(senderId, decKey);
+            return decKey;
+        }
+        catch (Exception ex) when (ex is FormatException
+            or System.Security.Cryptography.CryptographicException)
+        {
+            return sessionKey; // некорректная обёртка — пробуем кэшированный ключ
+        }
     }
 
     public byte[]? ResolveHistoryKey(int contactId, int selfUserId, int senderId,

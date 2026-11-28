@@ -29,7 +29,6 @@ public partial class MainViewModel
         var resp = await _network.GetChannelMembersAsync(new JoinChannelPayload { ChannelId = channelId });
         if (resp == null) return;
         _channelMemberNames[channelId] = resp.Members.ToDictionary(m => m.UserId, m => m.UserName);
-        _channelMemberRoles[channelId] = resp.Members.ToDictionary(m => m.UserId, m => m.Role);
     }
 
     private string GetChannelMemberName(string channelId, int userId) =>

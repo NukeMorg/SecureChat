@@ -82,4 +82,12 @@
   <data name="UnitBytes" xml:space="preserve"><value>Б</value></data>
   <data name="UnitKilobytes" xml:space="preserve"><value>КБ</value></data>
   <data name="UnitMegabytes" xml:space="preserve"><value>МБ</value></data>
+  <data name="ChannelDialogTitle" xml:space="preserve"><value>Создание канала или группы</value></data>
+  <data name="ChannelNameLabel" xml:space="preserve"><value>Название канала (1–100 символов)</value></data>
+  <data name="TypeGroupRadio" xml:space="preserve"><value>Группа — пишут все участники</value></data>
+  <data name="TypeChannelRadio" xml:space="preserve"><value>Канал — публикуют владелец и админы</value></data>
+  <data name="TypeChannelHint" xml:space="preserve"><value>В канале остальные участники только читают; владелец может назначать админов.</value></data>
+  <data name="ParticipantsLabel" xml:space="preserve"><value>Участники (выберите из списка или найдите по имени/ID):</value></data>
+  <data name="BtnCreate" xml:space="preserve"><value>Создать</value></data>
+  <data name="BtnCancel" xml:space="preserve"><value>Отмена</value></data>
 </root>
