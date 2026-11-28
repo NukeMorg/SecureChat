@@ -17,27 +17,17 @@ public partial class LoginWindow : Window
 {
     private readonly LoginViewModel _vm;
 
-    // Результат аутентификации для App/MainWindow (после DialogResult=true)
+    // Результат аутентификации читает LoginViewModel через ISessionContext (App/WindowFactory)
     public int AuthenticatedUserId => _vm.AuthenticatedUserId;
-    public string AuthenticatedUserName => _vm.AuthenticatedUserName;
-    public string AuthenticatedUserRole => _vm.AuthenticatedUserRole;
-    public string Token => _vm.Token;
-    public string ServerUrl => ConfigService.DefaultServerUrl;
-    public string PublicKeyPem => _vm.PublicKeyPem;
-    public string PrivateKeyPem => _vm.PrivateKeyPem;
-    public NetworkService Network { get; private set; }
 
-    public LoginWindow() : this(new NetworkService()) { }
-
-    public LoginWindow(NetworkService network)
+    /// <summary>Окно собирается DI-контейнером: ViewModel и конфиг приходят через конструктор.</summary>
+    public LoginWindow(LoginViewModel vm, IConfigService config)
     {
         InitializeComponent();
-        Network = network;
-
-        _vm = new LoginViewModel(network, new DialogService());
+        _vm = vm;
         DataContext = _vm;
 
-        var saved = ConfigService.ReadSavedCredentials();
+        var saved = config.ReadSavedCredentials();
         if (saved != null) _vm.LoadSavedCredentials(saved);
 
         _vm.CloseRequested += (_, _) =>

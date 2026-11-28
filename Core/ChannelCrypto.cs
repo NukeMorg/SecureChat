@@ -32,6 +32,9 @@ public class ChannelCrypto
     private readonly Dictionary<string, long> _keyVersions = new();
     private readonly Dictionary<(string ChannelId, int SenderId), RatchetState> _ratchets = new();
     private readonly Dictionary<(string ChannelId, int SenderId, long Iteration), byte[]> _messageKeys = new();
+    // порядок вставки ключей: Dictionary не гарантирует порядок перечисления,
+    // поэтому вытеснять старейшие элементы можно только по этому журналу
+    private readonly List<(string ChannelId, int SenderId, long Iteration)> _messageKeyOrder = new();
 
     private const long MaxCatchUpIterations = 10_000; // защита от DoS «догоном»
     private const int MaxCachedMessageKeys = 20_000;
@@ -52,9 +55,14 @@ public class ChannelCrypto
             _keyVersions[channelId] = effective;
 
             foreach (var key in _ratchets.Keys.Where(k => k.ChannelId == channelId).ToList())
-                _ratchets.Remove(key);
+            {
+                if (_ratchets.Remove(key, out var state)) Array.Clear(state.ChainKey);
+            }
             foreach (var key in _messageKeys.Keys.Where(k => k.ChannelId == channelId).ToList())
-                _messageKeys.Remove(key);
+            {
+                if (_messageKeys.Remove(key, out var messageKey)) Array.Clear(messageKey);
+            }
+            _messageKeyOrder.RemoveAll(k => k.ChannelId == channelId);
 
             return effective;
         }
@@ -100,6 +108,7 @@ public class ChannelCrypto
             byte[] messageKey = DeriveMessageKey(state.ChainKey);
 
             _messageKeys[(channelId, senderId, iteration)] = (byte[])messageKey.Clone();
+            _messageKeyOrder.Add((channelId, senderId, iteration));
             TrimMessageKeyCache();
 
             state.ChainKey = AdvanceChain(state.ChainKey);
@@ -131,6 +140,7 @@ public class ChannelCrypto
 
             byte[] messageKey = DeriveMessageKey(state.ChainKey);
             _messageKeys[(channelId, senderId, iteration)] = (byte[])messageKey.Clone();
+            _messageKeyOrder.Add((channelId, senderId, iteration));
             TrimMessageKeyCache();
 
             state.ChainKey = AdvanceChain(state.ChainKey);
@@ -164,6 +174,7 @@ public class ChannelCrypto
         while (state.NextIteration < targetIteration)
         {
             _messageKeys[(channelId, senderId, state.NextIteration)] = DeriveMessageKey(state.ChainKey);
+            _messageKeyOrder.Add((channelId, senderId, state.NextIteration));
             state.ChainKey = AdvanceChain(state.ChainKey);
             state.NextIteration++;
         }
@@ -203,8 +214,15 @@ public class ChannelCrypto
 
     private void TrimMessageKeyCache()
     {
-        if (_messageKeys.Count <= MaxCachedMessageKeys) return;
-        foreach (var key in _messageKeys.Keys.Take(_messageKeys.Count - MaxCachedMessageKeys).ToList())
-            _messageKeys.Remove(key);
+        int excess = _messageKeys.Count - MaxCachedMessageKeys;
+        if (excess <= 0) return;
+        // вытесняем самые старые по вставке (журнал порядка), затирая байты ключей
+        for (int i = 0; i < excess && _messageKeyOrder.Count > 0; i++)
+        {
+            var oldest = _messageKeyOrder[0];
+            _messageKeyOrder.RemoveAt(0);
+            if (_messageKeys.Remove(oldest, out var key))
+                Array.Clear(key);
+        }
     }
 }

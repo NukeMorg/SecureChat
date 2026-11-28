@@ -31,12 +31,12 @@ public partial class MainWindow : Window
 
     private readonly MainViewModel _vm;
 
-    public MainWindow(int clientId, string userName, string token, string serverAddress,
-        string publicKeyPem, string privateKeyPem, string role, NetworkService network)
+    /// <summary>Окно собирается DI-контейнером: ViewModel приходит через конструктор,
+    /// данные сессии берутся из ISessionContext (положены при входе/автологине).</summary>
+    public MainWindow(MainViewModel vm)
     {
         InitializeComponent();
-        _vm = new MainViewModel(clientId, userName, token, serverAddress, publicKeyPem, privateKeyPem, role,
-            network, new DialogService(), new WindowFactory());
+        _vm = vm;
         DataContext = _vm;
 
         _vm.FocusMessageRequested += (_, _) => MessageTextBox.Focus();

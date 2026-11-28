@@ -54,4 +54,23 @@ public static partial class Validators
         !string.IsNullOrEmpty(text)
         && text.Length <= MaxMessageLength
         && !HasControlCharacters(text);
+
+    /// <summary>
+    /// Проверка, что строка — валидный публичный RSA-ключ в PEM (перед публикацией на сервер,
+    /// например при UpdatePublicKey с нового устройства).
+    /// </summary>
+    public static bool IsValidRsaPublicKey(string? publicKeyPem)
+    {
+        if (string.IsNullOrWhiteSpace(publicKeyPem) || publicKeyPem.Length > 10_000) return false;
+        try
+        {
+            using var rsa = System.Security.Cryptography.RSA.Create();
+            rsa.ImportFromPem(publicKeyPem);
+            return rsa.KeySize is >= 2048 and <= 8192;
+        }
+        catch (System.Security.Cryptography.CryptographicException)
+        {
+            return false;
+        }
+    }
 }

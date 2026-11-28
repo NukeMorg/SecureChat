@@ -3,7 +3,6 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.SignalR.Client;
-using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -18,11 +17,14 @@ namespace SecureChat.Tests;
 public class ChatHubIntegrationTests : IAsyncLifetime
 {
     private TempDbDirectory _tempDir = null!;
-    private IDatabase _db = null!;
+    private SqliteConnectionFactory _factory = null!;
+    private IUserRepository _users = null!;
+    private IChannelRepository _channels = null!;
     private ConnectionRegistry _registry = null!;
     private IEmailService _email = null!;
     private IJwtTokenService _tokens = null!;
     private ISessionRepository _sessions = null!;
+    private IVerificationCodeStore _codes = null!;
     private WebApplication _app = null!;
     private string _serverUrl = null!;
     private string _hubUrl = null!;
@@ -30,10 +32,13 @@ public class ChatHubIntegrationTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         _tempDir = new TempDbDirectory();
-        _db = new Database(_tempDir.ConnectionString);
-        _db.Initialize();
+        _factory = new SqliteConnectionFactory(_tempDir.ConnectionString);
+        _factory.Initialize();
+        _users = new UserRepository(_factory);
+        _channels = new ChannelRepository(_factory);
 
         _registry = new ConnectionRegistry();
+        _codes = new VerificationCodeStore(new RateLimiter());
         _email = new EmailService(Microsoft.Extensions.Options.Options.Create(new SecureChat.Server.Auth.SmtpOptions
         {
             UseRealSmtp = false,
@@ -44,18 +49,25 @@ public class ChatHubIntegrationTests : IAsyncLifetime
         {
             Secret = "integration-test-secret-0123456789abcdef-0123456789abcdef"
         }));
-        _sessions = new SessionRepository(_db.ConnectionString, _tokens);
+        _sessions = new SessionRepository(_factory, _tokens);
         _sessions.Initialize();
 
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseKestrel();
         builder.WebHost.UseUrls("http://127.0.0.1:0");
 
-        builder.Services.AddSingleton(_db);
+        builder.Services.AddSingleton(_users);
+        builder.Services.AddSingleton(_channels);
+        builder.Services.AddSingleton<IThrottleRepository>(new ThrottleRepository(_factory));
+        builder.Services.AddSingleton<IMessageRepository>(new MessageRepository(_factory));
+        builder.Services.AddSingleton<IAuditRepository>(new AuditRepository(_factory));
+        builder.Services.AddSingleton<IDbConnectionFactory>(_factory);
         builder.Services.AddSingleton(_registry);
         builder.Services.AddSingleton(_email);
         builder.Services.AddSingleton(_tokens);
         builder.Services.AddSingleton(_sessions);
+        builder.Services.AddSingleton(_codes);
+        builder.Services.AddSingleton<RateLimiter>();
         builder.Services.AddSignalR(options =>
         {
             options.MaximumReceiveMessageSize = 20 * 1024 * 1024;
@@ -93,22 +105,15 @@ public class ChatHubIntegrationTests : IAsyncLifetime
     /// <summary>Регистрация + выпуск JWT-сессии (как это делает ChatHub при входе).</summary>
     private (int id, string token) RegisterAndIssue(string email, string password, string name, string publicKey)
     {
-        int id = _db.RegisterUser(email, password, name, publicKey)
+        int id = _users.RegisterUser(email, password, name, publicKey)
             ?? throw new InvalidOperationException($"RegisterUser failed for {email}");
         var issued = _tokens.Issue(id, name, "Employee");
         _sessions.Create(id, issued);
         return (id, issued.Token);
     }
 
-    private string? GetLatestVerificationCode(string email)
-    {
-        using var conn = new SqliteConnection(_db.ConnectionString);
-        conn.Open();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT Code FROM EmailVerifications WHERE LOWER(Email) = @email";
-        cmd.Parameters.AddWithValue("@email", email.Trim().ToLowerInvariant());
-        return (string?)cmd.ExecuteScalar();
-    }
+    private string? GetLatestVerificationCode(string email) =>
+        _codes.PeekCode(email);
 
     private static async Task<T> AwaitEventAsync<T>(HubConnection connection, string eventName, Func<Task> trigger, int timeoutMs = 5000)
     {
@@ -129,10 +134,7 @@ public class ChatHubIntegrationTests : IAsyncLifetime
         await client.StartAsync();
 
         string email = "newuser@test.local";
-        var sendCodeResp = await AwaitEventAsync<SendEmailCodeResponsePayload>(
-            client,
-            "SendEmailCodeResponse",
-            () => client.SendAsync("SendEmailCode", new SendEmailCodePayload { Email = email }));
+        var sendCodeResp = await client.InvokeAsync<SendEmailCodeResponsePayload>("SendEmailCode", new SendEmailCodePayload { Email = email });
 
         Assert.Equal("Ok", sendCodeResp.Status);
 
@@ -140,17 +142,14 @@ public class ChatHubIntegrationTests : IAsyncLifetime
         Assert.NotNull(code);
         Assert.Matches(@"^\d{6}$", code);
 
-        var regResp = await AwaitEventAsync<RegisterAccountResponsePayload>(
-            client,
-            "RegisterAccountResponse",
-            () => client.SendAsync("RegisterAccount", new RegisterAccountPayload
+        var regResp = await client.InvokeAsync<RegisterAccountResponsePayload>("RegisterAccount", new RegisterAccountPayload
             {
                 Email = email,
                 Password = "StrongPassword1!",
                 UserName = "NewUser",
                 PublicKey = "-----BEGIN PUBLIC KEY-----TEST-----END PUBLIC KEY-----",
                 Code = code
-            }));
+            });
 
         Assert.Equal("Ok", regResp.Status);
         Assert.True(regResp.AssignedId > 0);
@@ -169,17 +168,11 @@ public class ChatHubIntegrationTests : IAsyncLifetime
         await client.StartAsync();
 
         // 3a. Неверный пароль
-        var wrongPassResp = await AwaitEventAsync<LoginResponsePayload>(
-            client,
-            "LoginResponse",
-            () => client.SendAsync("Login", new LoginPayload { Email = "auth@test.local", Password = "WrongPassword!" }));
+        var wrongPassResp = await client.InvokeAsync<LoginResponsePayload>("Login", new LoginPayload { Email = "auth@test.local", Password = "WrongPassword!" });
         Assert.Equal("InvalidCredentials", wrongPassResp.Status);
 
         // 3b. Верный пароль
-        var correctPassResp = await AwaitEventAsync<LoginResponsePayload>(
-            client,
-            "LoginResponse",
-            () => client.SendAsync("Login", new LoginPayload { Email = "auth@test.local", Password = "CorrectPass1!" }));
+        var correctPassResp = await client.InvokeAsync<LoginResponsePayload>("Login", new LoginPayload { Email = "auth@test.local", Password = "CorrectPass1!" });
         Assert.Equal("Ok", correctPassResp.Status);
         Assert.Equal(userId, correctPassResp.UserId);
         Assert.False(string.IsNullOrEmpty(correctPassResp.Token));
@@ -189,10 +182,7 @@ public class ChatHubIntegrationTests : IAsyncLifetime
         await using var client2 = CreateConnection();
         await client2.StartAsync();
 
-        var helloResp = await AwaitEventAsync<HelloResponsePayload>(
-            client2,
-            "HelloResponse",
-            () => client2.SendAsync("Hello", new HelloPayload { Token = token }));
+        var helloResp = await client2.InvokeAsync<HelloResponsePayload>("Hello", new HelloPayload { Token = token });
         Assert.Equal("Ok", helloResp.Status);
         Assert.Equal(userId, helloResp.UserId);
 
@@ -200,11 +190,8 @@ public class ChatHubIntegrationTests : IAsyncLifetime
         await using var client3 = CreateConnection();
         await client3.StartAsync();
 
-        var errorResp = await AwaitEventAsync<SimpleStatusPayload>(
-            client3,
-            "Error",
-            () => client3.SendAsync("Hello", new HelloPayload { Token = "invalid_token_12345" }));
-        Assert.Equal("UnknownClient", errorResp.Status);
+        var helloBad = await client3.InvokeAsync<HelloResponsePayload>("Hello", new HelloPayload { Token = "invalid_token_12345" });
+        Assert.Equal("UnknownClient", helloBad.Status);
     }
 
     // 4. Создание канала: Employee (любой пользователь) -> Ok, типы Group/Channel; дубль имени -> NameExists;
@@ -218,10 +205,7 @@ public class ChatHubIntegrationTests : IAsyncLifetime
 
         await using var empClient = CreateConnection();
         await empClient.StartAsync();
-        await AwaitEventAsync<HelloResponsePayload>(
-            empClient,
-            "HelloResponse",
-            () => empClient.SendAsync("Hello", new HelloPayload { Token = empToken }));
+        await empClient.InvokeAsync<HelloResponsePayload>("Hello", new HelloPayload { Token = empToken });
 
         // 4a. Employee создаёт группу -> Ok (создание доступно всем)
         var createGroupResp = await empClient.InvokeAsync<CreateChannelResponsePayload>(
@@ -265,10 +249,7 @@ public class ChatHubIntegrationTests : IAsyncLifetime
         // 4g. Другой пользователь подключается и не видит чаты
         await using var otherClient = CreateConnection();
         await otherClient.StartAsync();
-        await AwaitEventAsync<HelloResponsePayload>(
-            otherClient,
-            "HelloResponse",
-            () => otherClient.SendAsync("Hello", new HelloPayload { Token = otherToken }));
+        await otherClient.InvokeAsync<HelloResponsePayload>("Hello", new HelloPayload { Token = otherToken });
 
         var otherListBefore = await otherClient.InvokeAsync<ChannelListPayload>("GetChannels");
         Assert.DoesNotContain(otherListBefore.Channels, c => c.Id == channelId);
@@ -295,17 +276,11 @@ public class ChatHubIntegrationTests : IAsyncLifetime
 
         await using var aliceClient = CreateConnection();
         await aliceClient.StartAsync();
-        await AwaitEventAsync<HelloResponsePayload>(
-            aliceClient,
-            "HelloResponse",
-            () => aliceClient.SendAsync("Hello", new HelloPayload { Token = aliceToken }));
+        await aliceClient.InvokeAsync<HelloResponsePayload>("Hello", new HelloPayload { Token = aliceToken });
 
         await using var bobClient = CreateConnection();
         await bobClient.StartAsync();
-        await AwaitEventAsync<HelloResponsePayload>(
-            bobClient,
-            "HelloResponse",
-            () => bobClient.SendAsync("Hello", new HelloPayload { Token = bobToken }));
+        await bobClient.InvokeAsync<HelloResponsePayload>("Hello", new HelloPayload { Token = bobToken });
 
         string msgId = "direct-msg-test-1";
         var incomingTcs = new TaskCompletionSource<IncomingMessagePayload>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -354,22 +329,16 @@ public class ChatHubIntegrationTests : IAsyncLifetime
         var (ownerId, ownerToken) = RegisterAndIssue("ch-owner@test.local", "Pass1234!", "Owner", "PKO");
         var (memberId, memberToken) = RegisterAndIssue("ch-member@test.local", "Pass1234!", "Member", "PKM");
 
-        string channelId = _db.CreateChannel("Канал рассылки", ownerId, "Group")!;
-        _db.AddChannelMemberToChannel(channelId, memberId);
+        string channelId = _channels.CreateChannel("Канал рассылки", ownerId, "Group")!;
+        _channels.AddChannelMemberToChannel(channelId, memberId);
 
         await using var ownerClient = CreateConnection();
         await ownerClient.StartAsync();
-        await AwaitEventAsync<HelloResponsePayload>(
-            ownerClient,
-            "HelloResponse",
-            () => ownerClient.SendAsync("Hello", new HelloPayload { Token = ownerToken }));
+        await ownerClient.InvokeAsync<HelloResponsePayload>("Hello", new HelloPayload { Token = ownerToken });
 
         await using var memberClient = CreateConnection();
         await memberClient.StartAsync();
-        await AwaitEventAsync<HelloResponsePayload>(
-            memberClient,
-            "HelloResponse",
-            () => memberClient.SendAsync("Hello", new HelloPayload { Token = memberToken }));
+        await memberClient.InvokeAsync<HelloResponsePayload>("Hello", new HelloPayload { Token = memberToken });
 
         var channelMsgTcs = new TaskCompletionSource<IncomingChannelMessagePayload>(TaskCreationOptions.RunContinuationsAsynchronously);
         memberClient.On<IncomingChannelMessagePayload>("IncomingChannelMessage", payload => channelMsgTcs.TrySetResult(payload));
@@ -404,22 +373,16 @@ public class ChatHubIntegrationTests : IAsyncLifetime
         var (ownerId, ownerToken) = RegisterAndIssue("bc-owner@test.local", "Pass1234!", "Owner", "PKO");
         var (memberId, memberToken) = RegisterAndIssue("bc-member@test.local", "Pass1234!", "Member", "PKM");
 
-        string channelId = _db.CreateChannel("Канал трансляции", ownerId, "Channel")!;
-        _db.AddChannelMemberToChannel(channelId, memberId);
+        string channelId = _channels.CreateChannel("Канал трансляции", ownerId, "Channel")!;
+        _channels.AddChannelMemberToChannel(channelId, memberId);
 
         await using var ownerClient = CreateConnection();
         await ownerClient.StartAsync();
-        await AwaitEventAsync<HelloResponsePayload>(
-            ownerClient,
-            "HelloResponse",
-            () => ownerClient.SendAsync("Hello", new HelloPayload { Token = ownerToken }));
+        await ownerClient.InvokeAsync<HelloResponsePayload>("Hello", new HelloPayload { Token = ownerToken });
 
         await using var memberClient = CreateConnection();
         await memberClient.StartAsync();
-        await AwaitEventAsync<HelloResponsePayload>(
-            memberClient,
-            "HelloResponse",
-            () => memberClient.SendAsync("Hello", new HelloPayload { Token = memberToken }));
+        await memberClient.InvokeAsync<HelloResponsePayload>("Hello", new HelloPayload { Token = memberToken });
 
         SendChannelMessagePayload Message(string id) => new()
         {
@@ -487,10 +450,7 @@ public class ChatHubIntegrationTests : IAsyncLifetime
         await client.StartAsync();
 
         // 7a. Вход
-        var loginResp = await AwaitEventAsync<LoginResponsePayload>(
-            client,
-            "LoginResponse",
-            () => client.SendAsync("Login", new LoginPayload { Email = "ban@test.local", Password = "Pass1234!" }));
+        var loginResp = await client.InvokeAsync<LoginResponsePayload>("Login", new LoginPayload { Email = "ban@test.local", Password = "Pass1234!" });
         Assert.Equal("Ok", loginResp.Status);
         string sessionToken = loginResp.Token;
 
@@ -498,25 +458,19 @@ public class ChatHubIntegrationTests : IAsyncLifetime
         Assert.NotNull(_sessions.Validate(sessionToken));
 
         // 7b. Logout
-        var logoutResp = await AwaitEventAsync<SimpleStatusPayload>(
-            client,
-            "LogoutResponse",
-            () => client.SendAsync("Logout"));
+        var logoutResp = await client.InvokeAsync<SimpleStatusPayload>("Logout");
         Assert.Equal("Ok", logoutResp.Status);
 
         // Сессия отозвана
         Assert.Null(_sessions.Validate(sessionToken));
 
         // 7c. Баним пользователя в БД
-        _db.SetUserActive(userId, false);
+        _users.SetUserActive(userId, false);
 
         await using var client2 = CreateConnection();
         await client2.StartAsync();
 
-        var bannedLoginResp = await AwaitEventAsync<LoginResponsePayload>(
-            client2,
-            "LoginResponse",
-            () => client2.SendAsync("Login", new LoginPayload { Email = "ban@test.local", Password = "Pass1234!" }));
+        var bannedLoginResp = await client2.InvokeAsync<LoginResponsePayload>("Login", new LoginPayload { Email = "ban@test.local", Password = "Pass1234!" });
         Assert.Equal("Banned", bannedLoginResp.Status);
     }
 }

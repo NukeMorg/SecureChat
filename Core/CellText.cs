@@ -18,6 +18,19 @@ public static class CellText
 /// <summary>Санитизация имени файла: без пути, управляющих символов и зарезервированных знаков.</summary>
 public static class PathSanitizer
 {
+    /// <summary>
+    /// Безопасное имя файла из недоверенного источника (имя вложения от отправителя).
+    /// Сначала Path.GetFileName — отсекает путь (включая "..\\", "C:\\", абсолютные пути,
+    /// которые Path.Combine развернул бы в путь вне целевой папки), затем общая санитизация.
+    /// Имена из одних точек (".", "..") и пустой результат — fallback.
+    /// </summary>
+    public static string GetSafeFileName(string? name, string fallback = "received_file")
+    {
+        if (string.IsNullOrWhiteSpace(name)) return fallback;
+        string safe = SanitizeFileName(Path.GetFileName(name.Trim()), fallback);
+        return safe.Trim('.').Length == 0 ? fallback : safe;
+    }
+
     public static string SanitizeFileName(string? name, string fallback = "export")
     {
         if (string.IsNullOrWhiteSpace(name)) return fallback;

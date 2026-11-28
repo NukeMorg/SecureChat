@@ -20,7 +20,9 @@ public partial class LoginViewModel : ObservableObject
 {
     private static readonly ILogger Log = Serilog.Log.ForContext<LoginViewModel>();
 
-    private readonly NetworkService _network;
+    private readonly INetworkService _network;
+    private readonly IConfigService _config;
+    private readonly ISessionContext _sessions;
     private readonly CryptoService _crypto = new();
     private readonly IDialogService _dialogs;
 
@@ -82,39 +84,22 @@ public partial class LoginViewModel : ObservableObject
     private string _pendingName = "";
     private string _pendingPassword = "";
 
-    private TaskCompletionSource<LoginResponsePayload>? _loginTcs;
-    private TaskCompletionSource<RegisterAccountResponsePayload>? _registerTcs;
-    private TaskCompletionSource<SendEmailCodeResponsePayload>? _codeTcs;
-
-    private readonly Action<LoginResponsePayload> _loginHandler;
-    private readonly Action<RegisterAccountResponsePayload> _registerHandler;
-    private readonly Action<SendEmailCodeResponsePayload> _codeHandler;
     private readonly Action<string> _errorHandler;
 
-    public LoginViewModel(NetworkService network, IDialogService dialogs)
+    public LoginViewModel(INetworkService network, IDialogService dialogs,
+        IConfigService config, ISessionContext sessions)
     {
         _network = network;
+        _config = config;
+        _sessions = sessions;
         _dialogs = dialogs;
 
-        _loginHandler = p => _loginTcs?.TrySetResult(p);
-        _registerHandler = p => _registerTcs?.TrySetResult(p);
-        _codeHandler = p => _codeTcs?.TrySetResult(p);
         _errorHandler = err => _dialogs.ShowError($"Ошибка сети: {err}");
-
-        _network.OnLoginResponse += _loginHandler;
-        _network.OnRegisterAccountResponse += _registerHandler;
-        _network.OnSendEmailCodeResponse += _codeHandler;
         _network.OnError += _errorHandler;
     }
 
     /// <summary>Отписка от событий сети (при закрытии окна).</summary>
-    public void Detach()
-    {
-        _network.OnLoginResponse -= _loginHandler;
-        _network.OnRegisterAccountResponse -= _registerHandler;
-        _network.OnSendEmailCodeResponse -= _codeHandler;
-        _network.OnError -= _errorHandler;
-    }
+    public void Detach() => _network.OnError -= _errorHandler;
 
     /// <summary>Предзаполнение из config.json: ключи шифрования и «Запомнить меня».</summary>
     public void LoadSavedCredentials(SavedCredentials saved)
@@ -171,28 +156,24 @@ public partial class LoginViewModel : ObservableObject
             if (!_network.IsConnected)
                 await _network.ConnectAsync(ConfigService.DefaultServerUrl);
 
-            _codeTcs = new TaskCompletionSource<SendEmailCodeResponsePayload>();
-            await _network.SendEmailCodeAsync(new SendEmailCodePayload { Email = _pendingEmail, Purpose = "Register" });
+            var resp = await _network.SendEmailCodeAsync(
+                new SendEmailCodePayload { Email = _pendingEmail, Purpose = "Register" });
 
-            var completed = await Task.WhenAny(_codeTcs.Task, Task.Delay(8000));
-            if (completed == _codeTcs.Task)
+            if (resp == null)
             {
-                var resp = await _codeTcs.Task;
-                if (resp.Status == "Ok")
-                {
-                    Log.Information("Code resent");
-                    StatusBrush = Brushes.LimeGreen;
-                    StatusText = "Новый код отправлен.";
-                }
-                else
-                {
-                    Log.Warning("ResendCode rejected status={Status}", resp.Status);
-                    _dialogs.ShowError(resp.Message);
-                }
+                _dialogs.ShowError("Сервер не ответил. Попробуйте ещё раз.");
+                return;
+            }
+            if (resp.Status == "Ok")
+            {
+                Log.Information("Code resent");
+                StatusBrush = Brushes.LimeGreen;
+                StatusText = "Новый код отправлен.";
             }
             else
             {
-                _dialogs.ShowError("Code send timeout.");
+                Log.Warning("ResendCode rejected status={Status}", resp.Status);
+                _dialogs.ShowError(resp.Message);
             }
         }
         catch (Exception ex)
@@ -226,19 +207,15 @@ public partial class LoginViewModel : ObservableObject
             if (!_network.IsConnected)
                 await _network.ConnectAsync(ConfigService.DefaultServerUrl);
 
-            _loginTcs = new TaskCompletionSource<LoginResponsePayload>();
-            await _network.LoginAsync(new LoginPayload { Email = email, Password = password });
-
-            var completed = await Task.WhenAny(_loginTcs.Task, Task.Delay(8000));
-            if (completed != _loginTcs.Task)
+            var resp = await _network.LoginAsync(new LoginPayload { Email = email, Password = password });
+            if (resp == null)
             {
-                Log.Warning("Login timeout");
+                Log.Warning("Login: no response from server");
                 StatusText = "";
-                _dialogs.ShowError("Login timeout. Сервер не отвечает.");
+                _dialogs.ShowError("Сервер не ответил. Проверьте подключение и попробуйте ещё раз.");
                 return;
             }
 
-            var resp = await _loginTcs.Task;
             if (resp.Status == "Ok")
             {
                 AuthenticatedUserId = resp.UserId;
@@ -250,9 +227,9 @@ public partial class LoginViewModel : ObservableObject
                 {
                     _dialogs.ShowWarning(
                         "На этом устройстве не найдены ключи шифрования.\n\n" +
-                        "Будет создана новая пара ключей. Это означает, что вы сможете " +
-                        "расшифровывать НОВЫЕ сообщения, но НЕ сможете прочитать историю " +
-                        "переписки, сохранённую на сервере.\n\n" +
+                        "Будет создана новая пара ключей и опубликована на сервере: " +
+                        "новые сообщения будут шифроваться под неё. Историю, сохранённую " +
+                        "на сервере под СТАРЫМ ключом, расшифровать не удастся.\n\n" +
                         "Чтобы восстановить доступ к старой истории — войдите с того устройства, " +
                         "где ранее выполнялся вход, или восстановите файл config.json.",
                         "Внимание: история недоступна");
@@ -261,15 +238,26 @@ public partial class LoginViewModel : ObservableObject
                     PublicKeyPem = keys.publicKey;
                     PrivateKeyPem = keys.privateKey;
                     Log.Warning("New keys generated for userId={UserId} (history unavailable)", resp.UserId);
+
+                    // публикуем новый публичный ключ на сервере: без этого контакты продолжили бы
+                    // шифровать сообщения под старый ключ, и новое устройство их не расшифрует
+                    var keyResp = await _network.UpdatePublicKeyAsync(
+                        new UpdatePublicKeyPayload { PublicKey = PublicKeyPem });
+                    if (keyResp?.Status != "Ok")
+                        Log.Warning("UpdatePublicKey rejected status={Status}", keyResp?.Status ?? "timeout");
                 }
 
                 Log.Information("Login successful userId={UserId}", resp.UserId);
                 Log.ForContext("Audit", true).Information("AUDIT {Action} userId={UserId} success=true", "Login", resp.UserId);
 
-                ConfigService.SaveSession(
+                _config.SaveSession(
                     new AutoLoginSession(AuthenticatedUserId, AuthenticatedUserName, Token,
                         PublicKeyPem, PrivateKeyPem, AuthenticatedUserRole),
                     rememberMe: RememberMe, login: email);
+
+                // сессия уходит в контекст: App/WindowFactory собирают MainWindow из DI без параметров
+                _sessions.Set(new UserSession(AuthenticatedUserId, AuthenticatedUserName, Token,
+                    ConfigService.DefaultServerUrl, PublicKeyPem, PrivateKeyPem, AuthenticatedUserRole));
 
                 Detach();
                 CloseRequested?.Invoke(this, EventArgs.Empty);
@@ -322,19 +310,16 @@ public partial class LoginViewModel : ObservableObject
             if (!_network.IsConnected)
                 await _network.ConnectAsync(ConfigService.DefaultServerUrl);
 
-            _codeTcs = new TaskCompletionSource<SendEmailCodeResponsePayload>();
-            await _network.SendEmailCodeAsync(new SendEmailCodePayload { Email = email, Purpose = "Register" });
-
-            var completed = await Task.WhenAny(_codeTcs.Task, Task.Delay(8000));
-            if (completed != _codeTcs.Task)
+            var resp = await _network.SendEmailCodeAsync(
+                new SendEmailCodePayload { Email = email, Purpose = "Register" });
+            if (resp == null)
             {
-                Log.Warning("Code send timeout");
+                Log.Warning("Code send: no response from server");
                 StatusText = "";
-                _dialogs.ShowError("Code send timeout. Сервер не отвечает.");
+                _dialogs.ShowError("Сервер не ответил. Попробуйте ещё раз.");
                 return;
             }
 
-            var resp = await _codeTcs.Task;
             if (resp.Status != "Ok")
             {
                 Log.Warning("SendEmailCode rejected status={Status}", resp.Status);
@@ -390,8 +375,7 @@ public partial class LoginViewModel : ObservableObject
                 PrivateKeyPem = keys.privateKey;
             }
 
-            _registerTcs = new TaskCompletionSource<RegisterAccountResponsePayload>();
-            await _network.RegisterAccountAsync(new RegisterAccountPayload
+            var resp = await _network.RegisterAccountAsync(new RegisterAccountPayload
             {
                 Email = _pendingEmail,
                 Code = code,
@@ -400,16 +384,14 @@ public partial class LoginViewModel : ObservableObject
                 PublicKey = PublicKeyPem
             });
 
-            var completed = await Task.WhenAny(_registerTcs.Task, Task.Delay(8000));
-            if (completed != _registerTcs.Task)
+            if (resp == null)
             {
-                Log.Warning("Registration timeout");
+                Log.Warning("Registration: no response from server");
                 StatusText = "";
-                _dialogs.ShowError("Registration timeout. Сервер не отвечает.");
+                _dialogs.ShowError("Сервер не ответил. Попробуйте ещё раз.");
                 return;
             }
 
-            var resp = await _registerTcs.Task;
             if (resp.Status == "Ok")
             {
                 AuthenticatedUserId = resp.AssignedId;
@@ -420,10 +402,13 @@ public partial class LoginViewModel : ObservableObject
                 Log.Information("Registration successful userId={UserId}", resp.AssignedId);
                 Log.ForContext("Audit", true).Information("AUDIT {Action} userId={UserId} success=true", "Register", resp.AssignedId);
 
-                ConfigService.SaveSession(
+                _config.SaveSession(
                     new AutoLoginSession(AuthenticatedUserId, AuthenticatedUserName, Token,
                         PublicKeyPem, PrivateKeyPem, AuthenticatedUserRole),
                     rememberMe: false, login: _pendingEmail);
+
+                _sessions.Set(new UserSession(AuthenticatedUserId, AuthenticatedUserName, Token,
+                    ConfigService.DefaultServerUrl, PublicKeyPem, PrivateKeyPem, AuthenticatedUserRole));
 
                 Detach();
                 CloseRequested?.Invoke(this, EventArgs.Empty);
@@ -435,6 +420,7 @@ public partial class LoginViewModel : ObservableObject
                 _dialogs.ShowError(resp.Status switch
                 {
                     "InvalidCode" => "Неверный код подтверждения.",
+                    "CodeLocked" => "Слишком много неверных попыток. Запросите новый код через 10 минут.",
                     "CodeExpired" => "Срок действия кода истёк. Запросите новый.",
                     "UserExists" => "Пользователь с такой почтой уже существует.",
                     "InvalidEmail" => "Неверный формат почты. Пример: example@gmail.com",

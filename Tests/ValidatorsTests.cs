@@ -194,3 +194,37 @@ public class SanitizerTests
     public void PathSanitizer_FallsBackOnEmpty() =>
         Assert.Equal("export", PathSanitizer.SanitizeFileName("???"));
 }
+
+/// <summary>
+/// Path traversal-защита: имя файла приходит от отправителя — до записи на диск
+/// обязано сводиться к безопасному имени в целевой папке.
+/// </summary>
+public class SafeFileNameTests
+{
+    [Theory]
+    [InlineData(@"..\..\evil.exe", "evil.exe")]
+    [InlineData(@"..\..\..\Windows\system32\x.dll", "x.dll")]
+    [InlineData(@"C:\Users\victim\Desktop\report.docx", "report.docx")]
+    [InlineData("/etc/passwd", "passwd")]
+    [InlineData("обоснованно_длинное_имя.txt", "обоснованно_длинное_имя.txt")]
+    public void GetSafeFileName_StripsPathTraversal(string input, string expected) =>
+        Assert.Equal(expected, PathSanitizer.GetSafeFileName(input));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData(@"C:\")]
+    [InlineData("..")]
+    public void GetSafeFileName_FallsBackOnUselessNames(string? input) =>
+        Assert.Equal("received_file", PathSanitizer.GetSafeFileName(input));
+
+    [Fact]
+    public void GetSafeFileName_StripsInvalidCharacters()
+    {
+        string safe = PathSanitizer.GetSafeFileName("report:<2026>?.pdf");
+        Assert.DoesNotContain(':', safe);
+        Assert.DoesNotContain('<', safe);
+        Assert.EndsWith(".pdf", safe);
+    }
+}

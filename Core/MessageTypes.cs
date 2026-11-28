@@ -400,6 +400,15 @@ public class ChangePasswordPayload
 }
 
 /// <summary>
+/// Публикация/обновление публичного RSA-ключа (вход с нового устройства, где ключи
+/// сгенерированы заново). Сервер проверяет формат PEM и сохраняет; сессия должна быть активна.
+/// </summary>
+public class UpdatePublicKeyPayload
+{
+    [JsonPropertyName("PublicKey")] public string PublicKey { get; set; } = "";
+}
+
+/// <summary>
 /// Обновление статуса пользователя (≤ 100 символов).
 /// </summary>
 public class UpdateStatusPayload

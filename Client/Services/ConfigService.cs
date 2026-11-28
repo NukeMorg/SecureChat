@@ -17,12 +17,18 @@ public sealed record SavedCredentials(string PublicKeyPem, string PrivateKeyPem,
 /// Работа с %APPDATA%\SecureChat\config.json: предзаполнение формы входа,
 /// сохранение сессии (токен и приватный ключ шифруются через DPAPI) и
 /// автоматический вход по сохранённому токену (Hello-рукопожатие).
+/// Экземплярный сервис (singleton в DI) — не статический класс.
 /// </summary>
-public static class ConfigService
+public sealed class ConfigService : IConfigService
 {
+    /// <summary>Адрес сервера по умолчанию (константа протокола, не состояние).</summary>
     public const string DefaultServerUrl = "ws://localhost:9000/";
 
+    private readonly INetworkService _network;
+
     private static readonly ILogger Log = Serilog.Log.ForContext(typeof(ConfigService));
+
+    public ConfigService(INetworkService network) => _network = network;
 
     private static string ConfigDir =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SecureChat");
@@ -30,7 +36,7 @@ public static class ConfigService
     private static string ConfigFile => Path.Combine(ConfigDir, "config.json");
 
     /// <summary>Читает сохранённые ключи и предзаполнение формы входа; null — файла нет.</summary>
-    public static SavedCredentials? ReadSavedCredentials()
+    public SavedCredentials? ReadSavedCredentials()
     {
         try
         {
@@ -55,7 +61,7 @@ public static class ConfigService
     }
 
     /// <summary>Сохраняет сессию пользователя. При rememberMe=false (в т.ч. после регистрации) автологин отключён.</summary>
-    public static void SaveSession(AutoLoginSession session, bool rememberMe, string? login)
+    public void SaveSession(AutoLoginSession session, bool rememberMe, string? login)
     {
         try
         {
@@ -84,7 +90,7 @@ public static class ConfigService
     }
 
     /// <summary>Отключает автологин, не трогая сохранённые ключи.</summary>
-    public static void ClearAutoLoginState()
+    public void ClearAutoLoginState()
     {
         try
         {
@@ -102,7 +108,7 @@ public static class ConfigService
     }
 
     /// <summary>Читает сохранённую сессию для автологина; null — автологин невозможен.</summary>
-    public static AutoLoginSession? ReadAutoLoginConfig()
+    public AutoLoginSession? ReadAutoLoginConfig()
     {
         try
         {
@@ -130,7 +136,7 @@ public static class ConfigService
     }
 
     /// <summary>Блокирующая попытка автологина по сохранённому токену (Hello-рукопожатие) с таймаутом.</summary>
-    public static AutoLoginSession? TryAutoLoginBlocking(NetworkService network, AutoLoginSession saved, int timeoutMs)
+    public AutoLoginSession? TryAutoLoginBlocking(AutoLoginSession saved, int timeoutMs)
     {
         try
         {
@@ -139,30 +145,23 @@ public static class ConfigService
                 using var cts = new CancellationTokenSource(timeoutMs);
                 try
                 {
-                    await network.ConnectAsync(DefaultServerUrl).WaitAsync(cts.Token);
+                    await _network.ConnectAsync(DefaultServerUrl).WaitAsync(cts.Token);
 
-                    var tcs = new TaskCompletionSource<HelloResponsePayload>();
-                    void handler(HelloResponsePayload p) => tcs.TrySetResult(p);
-                    network.OnHelloResponse += handler;
-                    try
-                    {
-                        await network.HelloAsync(new HelloPayload { ClientId = saved.UserId, Token = saved.Token });
+                    // Hello возвращает ответ прямо из вызова — событий-подтверждений не нужно
+                    var resp = await _network.HelloAsync(
+                        new HelloPayload { ClientId = saved.UserId, Token = saved.Token }).WaitAsync(cts.Token);
+                    if (resp == null || resp.Status != "Ok") return null;
 
-                        var resp = await tcs.Task.WaitAsync(cts.Token);
-                        if (resp == null || resp.Status != "Ok") return null;
-
-                        return new AutoLoginSession(
-                            resp.UserId,
-                            string.IsNullOrEmpty(resp.UserName) ? saved.UserName : resp.UserName,
-                            saved.Token, saved.PublicKey, saved.PrivateKey,
-                            string.IsNullOrEmpty(resp.Role) ? "Employee" : resp.Role);
-                    }
-                    finally { network.OnHelloResponse -= handler; }
+                    return new AutoLoginSession(
+                        resp.UserId,
+                        string.IsNullOrEmpty(resp.UserName) ? saved.UserName : resp.UserName,
+                        saved.Token, saved.PublicKey, saved.PrivateKey,
+                        string.IsNullOrEmpty(resp.Role) ? "Employee" : resp.Role);
                 }
                 catch (Exception ex)
                 {
                     Log.Warning(ex, "TryAutoLoginBlocking failed");
-                    try { network.Disconnect(); } catch { }
+                    try { _network.Disconnect(); } catch { }
                     return null;
                 }
             }).GetAwaiter().GetResult();
@@ -170,7 +169,7 @@ public static class ConfigService
         catch (Exception ex)
         {
             Log.Error(ex, "TryAutoLoginBlocking outer error");
-            try { network.Disconnect(); } catch { }
+            try { _network.Disconnect(); } catch { }
             return null;
         }
     }

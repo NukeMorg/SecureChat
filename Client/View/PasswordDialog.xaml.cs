@@ -14,10 +14,11 @@ public partial class PasswordDialog : Window
     public string CurrentPassword => _vm.CurrentPassword;
     public string NewPassword => _vm.NewPassword;
 
-    public PasswordDialog()
+    /// <summary>Диалог собирается WindowFactory: общий DI-экземпляр IDialogService.</summary>
+    public PasswordDialog(IDialogService dialogs)
     {
         InitializeComponent();
-        _vm = new PasswordDialogViewModel(new DialogService());
+        _vm = new PasswordDialogViewModel(dialogs);
         DataContext = _vm;
 
         // PasswordBox не поддерживает прямую привязку — синхронизируем с ViewModel вручную

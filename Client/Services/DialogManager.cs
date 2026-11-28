@@ -3,12 +3,12 @@ using SecureChat.Core;
 
 namespace SecureChat.Client.Services;
 
-// Хранилище сессионных ключей и публичных ключей собеседников
+// Хранилище сессионных ключей диалогов
+// (публичные ключи собеседников кэшируются в MainViewModel._contactPublicKeys)
 public class DialogManager
 {
     private readonly CryptoService _crypto;
     private readonly Dictionary<int, byte[]> _sessionKeys = new();         // contactId -> AES-сессионный ключ
-    private readonly Dictionary<int, string> _publicKeys = new();          // contactId -> RSA-публичный ключ (PEM)
 
     public DialogManager(CryptoService crypto)
     {
@@ -35,17 +35,5 @@ public class DialogManager
     public void SetSessionKey(int contactId, byte[] key)
     {
         _sessionKeys[contactId] = key;
-    }
-
-    // Публичный ключ собеседника (кэш, чтобы не запрашивать каждый раз)
-    public string? GetPublicKey(int contactId)
-    {
-        _publicKeys.TryGetValue(contactId, out var key);
-        return key;
-    }
-
-    public void SetPublicKey(int contactId, string key)
-    {
-        _publicKeys[contactId] = key;
     }
 }

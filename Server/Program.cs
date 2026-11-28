@@ -27,12 +27,23 @@ public class Program
         builder.Services.Configure<JwtOptions>(builder.Configuration.GetSection("Jwt"));
 
         builder.Services.AddSingleton<ConnectionRegistry>();
-        builder.Services.AddSingleton<IDatabase, Database>();
+        builder.Services.AddSingleton<RateLimiter>();
+        builder.Services.AddSingleton<IVerificationCodeStore, VerificationCodeStore>();
+
+        // данные: фабрика соединений (владелец схемы/миграций) + узкие репозитории
+        builder.Services.AddSingleton<SqliteConnectionFactory>();
+        builder.Services.AddSingleton<IDbConnectionFactory>(sp => sp.GetRequiredService<SqliteConnectionFactory>());
+        builder.Services.AddSingleton<IUserRepository, UserRepository>();
+        builder.Services.AddSingleton<IThrottleRepository, ThrottleRepository>();
+        builder.Services.AddSingleton<IMessageRepository, MessageRepository>();
+        builder.Services.AddSingleton<IChannelRepository, ChannelRepository>();
+        builder.Services.AddSingleton<IAuditRepository, AuditRepository>();
+
         builder.Services.AddSingleton<IEmailService, EmailService>();
         builder.Services.AddSingleton<IJwtTokenService, JwtTokenService>();
         builder.Services.AddSingleton<ISessionRepository>(sp =>
             new SessionRepository(
-                sp.GetRequiredService<IDatabase>().ConnectionString,
+                sp.GetRequiredService<IDbConnectionFactory>(),
                 sp.GetRequiredService<IJwtTokenService>()));
 
         builder.Services.AddSignalR(options =>
@@ -51,7 +62,7 @@ public class Program
         app.MapGet("/", () => "SecureChat Server is Running");
 
         Log.Information("=== SecureChat Server started on {Machine} ===", Environment.MachineName);
-        app.Services.GetRequiredService<IDatabase>().Initialize();
+        app.Services.GetRequiredService<SqliteConnectionFactory>().Initialize();
         app.Services.GetRequiredService<ISessionRepository>().Initialize();
 
         try

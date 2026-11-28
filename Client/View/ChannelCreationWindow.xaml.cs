@@ -17,10 +17,10 @@ public partial class ChannelCreationWindow : Window
     public string ChannelType => _vm.ChannelType;
     public List<int> SelectedMemberIds => _vm.SelectedMemberIds;
 
-    public ChannelCreationWindow(IEnumerable<ContactItem> contacts)
+    public ChannelCreationWindow(IEnumerable<ContactItem> contacts, IDialogService dialogs)
     {
         InitializeComponent();
-        _vm = new ChannelCreationViewModel(contacts, new DialogService());
+        _vm = new ChannelCreationViewModel(contacts, dialogs);
         DataContext = _vm;
 
         _vm.ConfirmRequested += (_, _) => { DialogResult = true; Close(); };
