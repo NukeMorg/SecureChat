@@ -10,10 +10,10 @@ namespace SecureChat.Client.Services;
 public class FileTransferManager
 {
     private readonly CryptoService _crypto;
-    private readonly NetworkService _network;
+    private readonly INetworkService _network;
     private static readonly ILogger Log = Serilog.Log.ForContext<FileTransferManager>();
 
-    public FileTransferManager(CryptoService crypto, NetworkService network)
+    public FileTransferManager(CryptoService crypto, INetworkService network)
     {
         _crypto = crypto;
         _network = network;
@@ -67,10 +67,7 @@ public class FileTransferManager
         byte[] tag = Convert.FromBase64String(msg.EncryptedData.Tag);
         byte[] plain = _crypto.AesGcmDecrypt(sessionKey, nonce, cipher, tag);
 
-        string downloads = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) + "\\Downloads\\";
-        if (!Directory.Exists(downloads)) Directory.CreateDirectory(downloads);
-        string path = Path.Combine(downloads, msg.FileName ?? "received_file");
-        File.WriteAllBytes(path, plain);
+        string path = SaveToDownloads(plain, msg.FileName);
 
         sw.Stop();
         var level = sw.ElapsedMilliseconds > 1000 ? Serilog.Events.LogEventLevel.Warning : Serilog.Events.LogEventLevel.Information;
@@ -78,5 +75,29 @@ public class FileTransferManager
             msg.FileName, plain.Length, msg.SenderId, sw.ElapsedMilliseconds, msg.MessageId);
 
         onComplete?.Invoke(path);
+    }
+
+    /// <summary>
+    /// Сохранение полученного файла в Downloads. Имя приходит от отправителя
+    /// (недоверенный источник): PathSanitizer.GetSafeFileName отсекает путь
+    /// и зарезервированные символы — запись возможна только в Downloads.
+    /// Существующие файлы не перезаписываются — добавляется суффикс «(n)».
+    /// </summary>
+    public static string SaveToDownloads(byte[] data, string? fileName)
+    {
+        string downloads = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+        Directory.CreateDirectory(downloads);
+
+        string safeName = PathSanitizer.GetSafeFileName(fileName);
+        string path = Path.Combine(downloads, safeName);
+        for (int i = 1; File.Exists(path); i++)
+        {
+            path = Path.Combine(downloads,
+                $"{Path.GetFileNameWithoutExtension(safeName)} ({i}){Path.GetExtension(safeName)}");
+        }
+
+        File.WriteAllBytes(path, data);
+        return path;
     }
 }

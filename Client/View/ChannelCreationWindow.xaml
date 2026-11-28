@@ -1,13 +1,20 @@
 <Window x:Class="SecureChat.Client.View.ChannelCreationWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Создание канала" Width="420" Height="500"
+        xmlns:conv="clr-namespace:SecureChat.Client.Services"
+        xmlns:loc="clr-namespace:SecureChat.Client"
+        Title="{Binding [ChannelDialogTitle], Source={x:Static loc:LocalizationSource.Instance}}"
+        Width="420" Height="560"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
         Background="{DynamicResource WindowBackground}"
         Foreground="{DynamicResource ForegroundColor}">
+    <Window.Resources>
+        <conv:InverseBoolConverter x:Key="InverseBoolConverter"/>
+    </Window.Resources>
     <Grid Margin="16">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
@@ -16,21 +23,37 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <TextBlock Grid.Row="0" Text="Название канала (1–100 символов)" FontSize="12" Foreground="{DynamicResource StatusForeground}"/>
+        <TextBlock Grid.Row="0" Text="{Binding [ChannelNameLabel], Source={x:Static loc:LocalizationSource.Instance}}"
+                   FontSize="12" Foreground="{DynamicResource StatusForeground}"/>
         <TextBox x:Name="ChannelNameTextBox" Grid.Row="1" Height="28" Margin="0,4,0,12" Padding="6,4"
                  Background="{DynamicResource InputAreaBackground}"
                  Foreground="{DynamicResource ForegroundColor}"
                  BorderBrush="{DynamicResource StatusForeground}"
                  Text="{Binding ChannelName, UpdateSourceTrigger=PropertyChanged}"/>
 
-        <TextBlock Grid.Row="2" Text="Участники (выберите из списка или найдите по имени/ID):" FontSize="12" Foreground="{DynamicResource StatusForeground}"/>
-        <TextBox x:Name="SearchBox" Grid.Row="3" Height="26" Margin="0,4,0,8" Padding="6,3"
+        <StackPanel Grid.Row="2" Margin="0,0,0,12">
+            <StackPanel Orientation="Horizontal">
+                <RadioButton Content="{Binding [TypeGroupRadio], Source={x:Static loc:LocalizationSource.Instance}}"
+                             IsChecked="{Binding IsBroadcast, Converter={StaticResource InverseBoolConverter}, Mode=TwoWay}"
+                             Foreground="{DynamicResource ForegroundColor}" Margin="0,0,16,0"/>
+                <RadioButton Content="{Binding [TypeChannelRadio], Source={x:Static loc:LocalizationSource.Instance}}"
+                             IsChecked="{Binding IsBroadcast, Mode=TwoWay}"
+                             Foreground="{DynamicResource ForegroundColor}"/>
+            </StackPanel>
+            <TextBlock Text="{Binding [TypeChannelHint], Source={x:Static loc:LocalizationSource.Instance}}"
+                       FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap"
+                       Foreground="{DynamicResource StatusForeground}"/>
+        </StackPanel>
+
+        <TextBlock Grid.Row="3" Text="{Binding [ParticipantsLabel], Source={x:Static loc:LocalizationSource.Instance}}"
+                   FontSize="12" Foreground="{DynamicResource StatusForeground}"/>
+        <TextBox x:Name="SearchBox" Grid.Row="4" Height="26" Margin="0,4,0,8" Padding="6,3"
                  Background="{DynamicResource InputAreaBackground}"
                  Foreground="{DynamicResource ForegroundColor}"
                  BorderBrush="{DynamicResource StatusForeground}"
                  Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}"/>
 
-        <ListBox x:Name="ParticipantsListBox" Grid.Row="4" Margin="0,0,0,16"
+        <ListBox x:Name="ParticipantsListBox" Grid.Row="5" Margin="0,0,0,16"
                  Background="{DynamicResource InputAreaBackground}"
                  Foreground="{DynamicResource ForegroundColor}"
                  BorderBrush="{DynamicResource StatusForeground}"
@@ -45,10 +68,12 @@
             </ListBox.ItemTemplate>
         </ListBox>
 
-        <StackPanel Grid.Row="5" Orientation="Horizontal" HorizontalAlignment="Right">
-            <Button Content="Создать" Width="90" Height="28" Margin="0,0,8,0" Command="{Binding ConfirmCommand}"
+        <StackPanel Grid.Row="6" Orientation="Horizontal" HorizontalAlignment="Right">
+            <Button Content="{Binding [BtnCreate], Source={x:Static loc:LocalizationSource.Instance}}"
+                    Width="90" Height="28" Margin="0,0,8,0" Command="{Binding ConfirmCommand}"
                     Background="#FF1E88E5" Foreground="White" BorderThickness="0"/>
-            <Button Content="Отмена" Width="90" Height="28" Command="{Binding CancelCommand}"
+            <Button Content="{Binding [BtnCancel], Source={x:Static loc:LocalizationSource.Instance}}"
+                    Width="90" Height="28" Command="{Binding CancelCommand}"
                     Background="{DynamicResource InputAreaBackground}"
                     Foreground="{DynamicResource ForegroundColor}"/>
         </StackPanel>

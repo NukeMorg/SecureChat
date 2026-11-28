@@ -4,7 +4,7 @@
 
 - **Транспорт:** SignalR (`/hub`), авто-реконнект 1с→30с, статусы `Sent → Delivered → Read`
 - **Крипто-стек (единый, без внешних крипто-библиотек):** RSA-2048 + AES-256-GCM + HMAC-SHA256
-- **Роли:** `Admin` / `Manager` (внутренний код роли) / `Employee`
+- **Роли:** `Admin` / `Employee` (создание чатов доступно всем; каналы-трансляции публикуют владелец и админы канала)
 - **Логи:** всегда English, `InvariantCulture`, ISO 8601 UTC; аудит — файл + таблица `AuditLog` (append-only)
 - **Документация:** только этот `README.md`
 
@@ -14,26 +14,28 @@
 
 ```
 SecureChat.slnx
-├── Core/SecureChat.Core            # DTO протокола, валидаторы, ChatAggregator,
+├── Core/SecureChat.Core            # DTO протокола, ProtocolLimits, валидаторы, ChatAggregator,
 │                                   #   ChannelCrypto (ratchet), CryptoService (RSA/AES-GCM),
 │                                   #   Excel/Word рендеры, санитайзеры
 ├── Security/SecureChat.Security    # PasswordHasher (BCrypt 12 + легаси PBKDF2), PiiMasker
-├── Server/                         # ASP.NET Core: ChatHub, Database (SQLite), EmailService,
+├── Server/                         # ASP.NET Core: ChatHub, RateLimiter, VerificationCodeStore (in-memory),
+│                                   #   данные — SqliteConnectionFactory (схема/миграции) + репозитории
+│                                   #   (User/Throttle/Message/Channel/Audit), EmailService,
 │                                   #   Auth/ (JwtTokenService, SessionRepository)
-├── Client/                         # WPF MVVM: View/ (окна, WindowFactory), ViewModels/,
-│                                   #   Models/, сервисы (Network, ConfigService/DPAPI, DialogService)
-└── Tests/SecureChat.Tests          # xUnit: 198 тестов (валидаторы, крипто, security, round-trip)
+├── Client/                         # WPF MVVM + DI-контейнер: View/ (окна, WindowFactory), ViewModels/,
+│                                   #   Models/, сервисы (INetworkService, ConfigService/DPAPI, SessionContext)
+└── Tests/SecureChat.Tests          # xUnit: валидаторы, крипто, security, round-trip, интеграционные
 ```
 
-- **Клиент** — WPF MVVM (`CommunityToolkit.Mvvm`, `ObservableObject`/`RelayCommand`): состояние и команды — в `ViewModels/`, окна — в `View/`; ViewModel не знает о представлениях — окна создаёт `WindowFactory` через `IWindowFactory`, диалоги идут через `IDialogService`. View-код хранит только печать, диалоги файлов и фокус. Тёмная/светлая темы (`Themes/*.xaml`, `DynamicResource`).
-- **Сервер** — `WebApplication` + `MapHub<ChatHub>("/hub")`; SQLite через `Microsoft.Data.Sqlite` (параметризованные запросы); SMTP-коды подтверждения (dev-режим — код в лог). Зависимости через DI (`IDatabase`, `IEmailService`, `IJwtTokenService`, `ISessionRepository`).
+- **Клиент** — WPF MVVM (`CommunityToolkit.Mvvm`, `ObservableObject`/`RelayCommand`) **с DI-контейнером** (`Microsoft.Extensions.DependencyInjection`): сервисы — singleton'ы, окна и ViewModel'и собираются контейнером; ViewModel не знает о представлениях — окна создаёт `WindowFactory` через `IWindowFactory`, диалоги идут через `IDialogService`. Сессия (`UserSession` с JWT и ключами) живёт в `ISessionContext` и передаётся ViewModel через конструктор. Крипто-оркестрация вынесена из ViewModel в тестируемые сервисы: `DirectMessageService` (композиция/расшифровка Direct), `ChannelKeyService` (ротация/приём GroupKey, расшифровка канала), `ContactPublicKeyService` (кэш ключей собеседников); нейтральные тексты — `ChatTexts`. Тёмная/светлая темы (`Themes/*.xaml`, `DynamicResource`).
+- **Сервер** — `WebApplication` + `MapHub<ChatHub>("/hub")`; SQLite через `Microsoft.Data.Sqlite` (параметризованные запросы); SMTP-коды подтверждения (dev-режим — код в лог). Доступ к данным — репозитории по доменам за узкими интерфейсами (`IUserRepository`, `IThrottleRepository`, `IMessageRepository`, `IChannelRepository`, `IAuditRepository`); строку подключения и схему/миграции знает только `SqliteConnectionFactory` (`IDbConnectionFactory`). Прочие зависимости через DI (`IEmailService`, `IJwtTokenService`, `ISessionRepository`, `IVerificationCodeStore`, `RateLimiter`).
 - **Единый список чатов**: контакты и каналы в одном списке (как в Telegram), шаблоны через `ChatItemTemplateSelector`.
 
 ### Модель E2E
 
 **Direct:** сессионный AES-ключ диалога шифруется RSA-2048 получателю (`EncryptedKey`) и себе (`EncryptedKeySelf` — расшифровка своей истории). Сообщение — AES-256-GCM.
 
-**Channel:** `GroupKey` (32 байта CSPRNG) генерируется Owner локально и передаётся каждому участнику через 1-1 E2E (RSA + AES-GCM) — `GroupKeyDelivery`. Сервер хранит только RSA-блоки (`ChannelKeys`) для восстановления после перезапуска клиента, **открытый ключ серверу недоступен**.
+**Channel:** `GroupKey` (32 байта CSPRNG) генерируется Owner локально и передаётся каждому участнику через 1-1 E2E (RSA + AES-GCM) — `GroupKeyDelivery`. Сервер хранит только RSA-блоки (`ChannelKeys`) для восстановления после перезапуска клиента, **открытый ключ серверу недоступен**. Чаты бывают двух типов (столбец `Channels.Type`): **группа** — пишут все участники, **канал** (трансляция) — публикуют только владелец и назначенные им админы канала (проверка на сервере по метаданным `SenderId`/`Role`, E2E не нарушается); состав/роли участников меняют менеджеры канала (владелец/админы) или серверный Admin — смена ролей не меняет состав, поэтому ротация ключа не требуется.
 
 **Sender Keys ratchet (HMAC-SHA256):**
 ```
@@ -49,28 +51,37 @@ ChainKey(i+1)     = HMAC-SHA256(ChainKey(i), 0x01)
 
 | Таблица | Назначение |
 |---|---|
-| `Clients` | Id, Email (uniq), PasswordHash (BCrypt), Salt (легаси), PublicKey, UserName, **Role** (`Admin`/`Manager`/`Employee`), **IsActive**, **Status**, **AvatarPath** |
+| `Clients` | Id, Email (uniq), PasswordHash (BCrypt), Salt (легаси), PublicKey, UserName, **Role** (`Admin`/`Employee`), **IsActive**, **Status**, **AvatarPath** |
 | `Sessions` | Jti (ключ сессии из JWT), UserId, CreatedAt, **ExpiresAt** (7 дней) |
-| `EmailVerifications` | Код подтверждения (TTL 10 мин), single-use |
 | `EmailRateLimits` | 3 письма / 15 мин на email |
 | `LoginAttempts` | Неудачные входы: 5 / 15 мин на email ИЛИ IP |
 | `Messages` | MessageId (uniq), SenderId, ReceiverId (Direct) / **ChannelId** (канал), EncryptedKey(+Self), Nonce/Ciphertext/Tag, ContentType, FileName/Size, **ChainIteration**, **ReplyToMessageId**, **IsEdited/EditedAt**, **DeletedAt**, Timestamp (ISO 8601 UTC), Status |
 | `Contacts` | Симметричная пара (UserId, ContactId) |
-| `Channels` / `ChannelMembers` | Id (GUID), Name (uniq), OwnerId; участники (Role: Owner/Member) |
+| `Channels` / `ChannelMembers` | Id (GUID), Name (uniq), OwnerId, **Type** (`Group` — пишут все / `Channel` — трансляция: публикуют владелец и админы); участники (Role: Owner/Admin/Member) |
 | `ChannelKeys` | Зашифрованные RSA-копии GroupKey per member (Version) |
 | `AuditLog` | **Append-only** (триггеры запрещают UPDATE/DELETE): Timestamp UTC, ActorId, Action, TargetId, Result, IpAddress |
 
-Миграции идемпотентны: v1 (роли/аудит), v2 (каналы), v3 (HR→Manager), v4 (сессии: plaintext-токены → JWT, ключ `jti`).
+Миграции идемпотентны: v1 (роли/аудит), v2 (каналы), v3 (HR→Manager), v4 (сессии: plaintext-токены → JWT, ключ `jti`), v5 (роль Manager удалена → Employee; каналы различают `Group`/`Channel`), v6 (таблицы кодов подтверждения удалены — коды переехали в память, `VerificationCodeStore`). Все соединения открываются с `PRAGMA foreign_keys = ON` — внешние ключи реально действуют.
 
 ## 3. Протокол обмена (SignalR, `/hub`)
 
-**Client → Server (хаб-методы):** `SendEmailCode`, `Login`, `RegisterAccount`, `Hello` (только по JWT), `Logout`, `SendMessage`, `Ack(Delivered/Read)`, `GetHistory` (курсор 50), `GetContacts`, `GetPublicKey`, `GetUserInfo`, `AddContact`, `UpdateProfile`, `UpdateStatus`, `UploadAvatar`, `GetUserProfile`, `ChangePassword`, `EditMessage` (Direct, окно 15 мин), `DeleteMessage` (soft), `BanUser`/`UnbanUser`/`ChangeRole`/`GetAuditLog` (Admin), `CreateChannel`/`GetChannels`/`GetChannelMembers`/`JoinChannel`/`LeaveChannel`/`AddChannelMember`/`RemoveChannelMember` (Manager/Admin), `SendGroupKeyDelivery`, `SendChannelKeyRotated`, `SendChannelMessage`, `GetChannelHistory`.
+**Client → Server (хаб-методы):** `SendEmailCode`, `Login`, `RegisterAccount`, `Hello` (только по JWT), `Logout`, `SendMessage`, `Ack(Delivered/Read — только получателем)`, `GetHistory` (курсор 50), `GetContacts`, `GetPublicKey`, `GetUserInfo`, `UpdatePublicKey` (публикация ключа с нового устройства), `AddContact`, `UpdateProfile`, `UpdateStatus`, `UploadAvatar`, `GetUserProfile`, `ChangePassword`, `EditMessage` (Direct, окно 15 мин), `DeleteMessage` (soft; в каналах — также менеджеру канала), `BanUser`/`UnbanUser`/`ChangeRole`/`GetAuditLog` (Admin; бан отвязывает соединения пользователя от сессии), `CreateChannel` (любой пользователь; тип `Group`/`Channel`), `GetChannels`/`GetChannelMembers`/`JoinChannel`/`LeaveChannel`/`AddChannelMember`/`RemoveChannelMember`/`SetChannelMemberRole` (менеджеры канала: владелец/админы; серверный Admin — для починки), `SendGroupKeyDelivery`, `SendChannelKeyRotated`, `SendChannelMessage` (в `Channel` — только владелец/админы), `GetChannelHistory`. Методы требуют аутентификации (в т.ч. `GetPublicKey`/`GetUserInfo`); сообщения лимитируются 30/10 с на соединение.
 
-**Server → Client (события):** `IncomingMessage`, `IncomingChannelMessage`, `DeliveryStatus`, `UserOnline/Offline`, `ContactList`, `PublicKeyResponse`, `UserInfoResponse`, `UserProfileUpdated`, `AddContactResponse`, `SendEmailCodeResponse`, `LoginResponse`, `RegisterAccountResponse`, `HelloResponse`, `LogoutResponse`, `Error`, `Banned`, `GroupKeyDelivery`, `ChannelKeyRotated`, `ChannelMemberAdded/Removed`, `MessageEdited`, `MessageDeleted`.
+**Server → Client (только push-события):** `IncomingMessage`, `IncomingChannelMessage`, `DeliveryStatus`, `UserOnline/Offline`, `UserProfileUpdated`, `Error`, `Banned`, `GroupKeyDelivery`, `ChannelKeyRotated`, `ChannelMemberAdded/Removed/RoleChanged`, `MessageEdited`, `MessageDeleted`.
 
-Ответы `GetHistory`, `GetChannelHistory`, `GetUserProfile`, `GetAuditLog` и статусы мутаций (`EditMessage`, `DeleteMessage`, `ChangePassword`, `UpdateProfile`, операции с каналами и др.) возвращаются как результат вызова хаб-метода (typed payload), а не событием.
+**Все запрос-ответные методы — typed invoke**: результат возвращается как значение хаб-метода (`InvokeAsync<T>` на клиенте), без событий-подтверждений и ручных таймаутов: аутентификация (`Login`, `RegisterAccount`, `Hello`, `SendEmailCode`, `Logout`), контакты (`GetContacts`, `GetPublicKey`, `GetUserInfo`, `AddContact`), история (`GetHistory`, `GetChannelHistory`), профиль (`GetUserProfile`, `UpdateProfile`, `UpdateStatus`, `UploadAvatar`, `UpdatePublicKey`, `ChangePassword`), админ (`BanUser`, `UnbanUser`, `ChangeRole`, `GetAuditLog`), каналы (все операции). Хаб разделён на домены партиалами (`ChatHub.Auth/Channels/Direct/Admin/Profile.cs`).
 
-Валидация — на сервере (`Core/Validators`): email без ограничений домена (`RegexOptions.NonBacktracking`, ReDoS-safe), пароль ≥8 (буква+цифра), UserName 1–100, текст 1–4000, лимиты шифртекста (текст 16 500 / файл 14 000 000 base64-символов ≈ 10 МБ), запрет управляющих символов кроме `\n`/`\t`. NFC-нормализация — на клиенте до шифрования.
+Валидация — на сервере (`Core/Validators`): email без ограничений домена (`RegexOptions.NonBacktracking`, ReDoS-safe), пароль ≥8 (буква+цифра), UserName 1–100, текст 1–4000, лимиты шифртекста (текст 16 500 / файл 14 000 000 base64-символов ≈ 10 МБ), запрет управляющих символов кроме `\n`/`\t`. Все лимиты длин — из единого источника `Core/ProtocolLimits`. NFC-нормализация — на клиенте до шифрования.
+
+### Изменения поведения после ревью (2026-11-28)
+
+- **Порядок Login/Hello**: с typed-invoke ответ приходит после push-событий (`IncomingMessage`/`UserOnline`). Недоставленные при первом входе pending-сообщения клиент добирает загрузкой истории при открытии диалога; на сервере они остаются `Status='Sent'` до Ack и повторно пушатся при следующем реконнекте.
+- **Повтор с тем же MessageId — первая запись выигрывает** (`ON CONFLICT DO NOTHING`, закреплено тестом `SaveMessage_DuplicateId_DoesNotOverwrite`): повтор/подделка с существующим id не затирает сохранённое сообщение; клиент при ретрае генерирует новый id.
+- **Коды подтверждения email живут в памяти процесса** (`VerificationCodeStore`): рестарт сервера инвалидирует невыполненные коды (TTL 10 мин — пользователь запрашивает новый); при 2+ инстансах за балансировщиком регистрацию нужно переводить на Redis. Одно-использование кода атомарно.
+- **Серверный Admin без членства в канале**: может смотреть состав (`GetChannelMembers`), добавлять и удалять участников, менять роли и удалять сообщения — но удалить владельца (`CannotRemoveOwner`) и назначить роль `Owner` (`InvalidRole`) не может никто.
+- **Лимит создания каналов**: 10 успешных созданий в час на пользователя (`RateLimit`) — анти-сквоттинг глобально уникальных имён.
+- **Канал-трансляция**: публикация не-менеджером больше не отбрасывается молча — клиент получает `Error {Forbidden}`.
+- **Logout** выводит соединение из групп каналов (после него групповые push'и в закрывающееся соединение не уходят); при бане соединения снимаются с групп до анрегистрации из реестра.
 
 ## 4. Запуск
 
@@ -97,22 +108,19 @@ docker compose up --build -d  # http://localhost:9000/health -> Healthy
 ```
 
 - Данные: том `./data` — `server.db` (+WAL), логи, аватары. CWD процесса = `/data`, конфиг читается из `/app` (ContentRoot зафиксирован в `Program.cs`).
+- **Non-root**: процесс в контейнере работает от пользователя `securechat` (uid 1000), `docker exec` тоже попадает под ним. На Docker Desktop (Windows/macOS) bind-mount доступен ему сразу; на Linux-хосте при первом запуске выполните `chown -R 1000:1000 ./data`, иначе SQLite ответит `attempt to write a readonly database`.
 - **Конфигурация вне кода (задание 1.3)**: порт — `SERVER_BASE_URL` (`Server__BaseUrl`), URL БД — `DATABASE_CONNECTION_STRING` (`Database__ConnectionString`, по умолчанию файл в томе `/data`), секреты — `JWT_SECRET`, `SMTP_*` (двойное подчёркивание = разделитель секций). Пустой `JWT_SECRET` — встроенный dev-секрет с предупреждением в логе.
-- Доступ из локальной сети сохранён (`9000:9000`); доступ из интернета — через Cloudflare Tunnel (сервис `cloudflared`), см. раздел ниже.
+- Доступ — по локальной сети (`9000:9000`); для доступа только с той же машины замените маппинг на `127.0.0.1:9000:9000`.
 - Персистентность: `docker compose down && docker compose up -d` — аккаунты и сообщения сохраняются.
 
-### Доступ из интернета (Cloudflare Tunnel)
+### Публикация в интернете (reverse-proxy с TLS)
 
-Сервис `cloudflared` в compose подключает туннель к Cloudflare: сервер доступен из интернета без проброса портов и белого IP. Токен туннеля берётся из `.env` (`CLOUDFLARE_TUNNEL_TOKEN`, в git не попадает). `cloudflared` использует сетевую подсистему контейнера `server` (`network_mode: "service:server"`), поэтому в настройках туннеля (Zero Trust → Networks → Tunnels → Public Hostname) в качестве Service указывается `http://localhost:9000`.
+Внешний доступ организуется обычным reverse-proxy с TLS-сертификатом (nginx / Caddy / traefik) перед портом 9000: клиенты подключаются по `wss://домен/hub`. E2E-контент сообщений защищён шифрованием на клиенте, но без TLS метаданные и токен сессии передаются в открытом виде — для работы из интернета TLS обязателен.
 
 ```
-start.bat            # Windows: поднять сервер + туннель (эквивалент docker compose up -d --build)
+start.bat            # Windows: поднять сервер (эквивалент docker compose up -d --build)
 stop.bat             # остановить (данные в ./data сохраняются)
 ```
-
-- Туннель подключается к Cloudflare сразу после запуска; публичный домен начинает резолвиться, когда зона активна (например, домен от EU.org одобрен и NS-записи подхватились Cloudflare).
-- Переменная конфигурации `CLOUDFLARE_TUNNEL_TOKEN` — токен из дашборда (Zero Trust → Tunnels → коннектор Docker, параметр `--token`).
-- Проверка статуса: `docker compose logs cloudflared` — строка `Registered tunnel connection` означает, что туннель подключён.
 
 ### Жизненный цикл образа (задание 1.4)
 
@@ -163,22 +171,24 @@ dotnet publish Client -c Release -r win-x64 --self-contained
 
 - **Пароли:** BCrypt, work factor 12, уникальная соль. Легаси-PBKDF2 (10 000, SHA-256) проверяется и прозрачно обновляется до BCrypt при первом успешном входе. Смена пароля отзывает все сессии.
 - **Сессии:** JWT HS256 (`Jwt:Secret`, ≥32 символа), claims `sub`/`jti`; строка сессии (`jti`) хранится в `Sessions`, TTL — `Jwt:LifetimeDays` (7 дней), clock skew — 30 с. `Hello` строго по JWT: подпись и срок проверяются криптографически, состояние сессии и активность пользователя — хранилищем. `Logout` — удаление сессии; бан/смена пароля — удаление всех сессий пользователя. Автологин («Запомнить меня»): закрытие окна не отзывает сессию — следующий запуск входит по сохранённому JWT; без «Запомнить меня» и при «Сменить аккаунт» сессия отзывается.
-- **Rate limiting:** логин 5/15 мин (email OR IP), письма 3/15 мин, размер сообщения — лимит шифртекста.
+- **Rate limiting:** логин 5/15 мин (email OR IP), письма 3/15 мин, проверка кода 5 попыток/10 мин (анти-брутфорс, in-memory `RateLimiter`), сообщения 30/10 с на соединение, размер — лимит шифртекста.
+- **Коды подтверждения** — в памяти процесса (`VerificationCodeStore`, TTL 10 мин, single-use, в БД не пишутся). Рестарт сервера инвалидирует невыполненные коды; при масштабировании на 2+ инстанса хранилище заменяется на Redis той же сигнатурой `IVerificationCodeStore`.
 - **DPAPI:** токен и приватный ключ в `%APPDATA%\SecureChat\config.json` шифруются `ProtectedData` (CurrentUser, префикс `dpapi:`).
 - **Логи:** Serilog; файл JSON (10 МБ × 14, `logs/server-.log`), аудит отдельным файлом + `AuditLog`; всё English/UTC; PII маскируется (`PiiMasker`).
 - **Экспорт/печать (только клиент):** результат статистики чата (`ChatAggregator`) во всех формах — красивый вывод в консоль (`TextStatsRenderer` + `AllocConsole`), сохранение в текстовый файл (.txt, UTF-8), Excel (ClosedXML, formula-injection префикс `'`, даты/числа `CurrentCulture`, ≤50 000 строк), Word (OpenXML, XXE: `DtdProcessing.Prohibit`+`XmlResolver=null`), печать (FlowDocument, номера страниц, водяной знак «Конфиденциально», опция «без вложений», XPS как PDF-альтернатива). Агрегаты — один `ChatAggregator`, рендеры `IStatsRenderer`.
 
 ## 8. Модель угроз и остаточные риски
 
-**Обеспечивается:** E2E Direct и Channel (сервер не видит plaintext и ключи); распределение/ротация GroupKey только через 1-1; replay-защита ratchet; брутфорс-защита; append-only аудит; секреты вне репо; DPAPI для локальных секретов; серверная валидация.
+**Обеспечивается:** E2E Direct и Channel (сервер не видит plaintext и ключи); распределение/ротация GroupKey только через 1-1; replay-защита ratchet; брутфорс-защита (логин, письма, проверка кода); append-only аудит; секреты вне репо; DPAPI для локальных секретов; серверная валидация; файлы вложений сохраняются с санитизацией имени (только в Downloads, без перезаписи).
 
 **Остаточные риски (осознанные ограничения):**
-- Нет post-compromise security для каналов (не полный Double Ratchet); компрометация GroupKey раскрывает сообщения текущей версии ключа.
+- Публичные ключи собираются с сервера без сверке отпечатков (TOFU): злонамеренный сервер может подменить ключ собеседника (MITM). Следующий шаг — UI-сверка отпечатков ключей.
+- Нет post-compromise security для Direct-чатов (долгоживущий сессионный ключ) и для каналов (не полный Double Ratchet); компрометация GroupKey раскрывает сообщения текущей версии ключа.
 - Ротация GroupKey — только на add/remove/ban, не по расписанию; если Owner офлайн в момент бана — ротация при его возвращении.
 - Транспорт `ws://` в локальной сети (в проде — TLS-терминация на reverse-proxy, `wss://`); HSTS — на прокси.
 - RSA-паддинг PKCS#1 v1.5 (не OAEP) — сохранено для совместимости со старой историей.
 - Редактирование сообщений — только Direct (ratchet каналов не позволяет перешифровать старую итерацию); файлы в каналах — только живые (история — по имени).
 - Нет антивирус-скана вложений; серверная модерация отсутствует (E2E).
-- Один инстанс сервера, без горизонтального масштабирования; SQLite (в проде — PostgreSQL).
+- Один инстанс сервера, без горизонтального масштабирования; SQLite (в проде — PostgreSQL); rate-limiter и коды подтверждения — in-memory per-instance (при 2+ инстансах — Redis).
 - Экспорт/печать — только клиент; серверный экспорт — метаданные (Admin).
 - Автологин хранит зашифрованный DPAPI-токен; компрометация учётной записи Windows раскрывает его.

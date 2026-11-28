@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Windows;
+using Microsoft.Extensions.DependencyInjection;
 using SecureChat.Client.Models;
 using SecureChat.Client.Services;
 using SecureChat.Core;
@@ -10,9 +11,15 @@ namespace SecureChat.Client.View;
 /// <summary>
 /// Реализация <see cref="IWindowFactory"/> в слое представления: знает конкретные окна
 /// и проставляет владельца (модальные/диалоговые окна центрируются по главному окну).
+/// Окна с сетевыми зависимостями (логин, главное, аудит) разрешаются из DI-контейнера;
+/// окна с runtime-параметрами (профиль, создание канала) создаются явно с сервисами из контейнера.
 /// </summary>
 public class WindowFactory : IWindowFactory
 {
+    private readonly IServiceProvider _services;
+
+    public WindowFactory(IServiceProvider services) => _services = services;
+
     /// <summary>Окна-диалоги получают главное окно владельцем.</summary>
     private static T Owned<T>(T window) where T : Window
     {
@@ -22,22 +29,22 @@ public class WindowFactory : IWindowFactory
 
     public SettingsWindow CreateSettings() => Owned(new SettingsWindow());
 
-    public AuditLogWindow CreateAuditLog(NetworkService network) => Owned(new AuditLogWindow(network));
+    public AuditLogWindow CreateAuditLog() => Owned(_services.GetRequiredService<AuditLogWindow>());
 
     public ProfileWindow CreateProfile(UserProfileDto profile) => Owned(new ProfileWindow(profile));
 
     public ChannelCreationWindow CreateChannelCreation(IEnumerable<ContactItem> contacts) =>
-        Owned(new ChannelCreationWindow(contacts));
+        Owned(new ChannelCreationWindow(contacts, _services.GetRequiredService<IDialogService>()));
 
-    public PasswordDialog CreatePasswordDialog() => Owned(new PasswordDialog());
+    public PasswordDialog CreatePasswordDialog() =>
+        Owned(new PasswordDialog(_services.GetRequiredService<IDialogService>()));
 
     public HelpWindow CreateHelp() => Owned(new HelpWindow());
 
     // окно входа и новое главное окно не получают владельца:
     // во время смены аккаунта текущее главное окно скрывается и закрывается
-    public LoginWindow CreateLogin() => new LoginWindow();
+    public LoginWindow CreateLogin() => _services.GetRequiredService<LoginWindow>();
 
-    public MainWindow CreateMain(int clientId, string userName, string token, string serverAddress,
-        string publicKeyPem, string privateKeyPem, string role, NetworkService network) =>
-        new MainWindow(clientId, userName, token, serverAddress, publicKeyPem, privateKeyPem, role, network);
+    /// <summary>Главное окно: сессия уже в ISessionContext (положена при входе/автологине).</summary>
+    public MainWindow CreateMain() => _services.GetRequiredService<MainWindow>();
 }

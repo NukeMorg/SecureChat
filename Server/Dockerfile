@@ -23,7 +23,14 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 
+# Непривилегированный пользователь: процесс сервера и docker exec — не root.
+# /data (bind-mount) должен быть доступен uid 1000 на запись: на Docker Desktop
+# (Windows/macOS) монтируется доступным для всех, на Linux-хосте — chown -R 1000 ./data.
+RUN useradd --system --uid 1000 --shell /usr/sbin/nologin securechat
+
 COPY --from=build /app/publish .
+
+USER securechat
 
 # БД (server.db + WAL), логи и аватары пишутся в CWD процесса:
 # в docker-compose CWD = /data (том), конфиг читается из /app (ContentRoot зафиксирован в Program.cs).

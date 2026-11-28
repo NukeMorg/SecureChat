@@ -7,9 +7,12 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Markup;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Serilog;
 using SecureChat.Client.Services;
 using SecureChat.Client.View;
+using SecureChat.Client.ViewModels;
+using SecureChat.Core;
 using AppSettings = SecureChat.Client.Properties.Settings;
 using Application = System.Windows.Application;
 
@@ -20,7 +23,8 @@ public partial class App : Application
     public static string CurrentTheme { get; set; } = "Dark";
     /// <summary>Текущая локаль в полном формате BCP-47/ISO: "ru-RU" | "en-US".</summary>
     public static string CurrentLocale { get; set; } = "ru-RU";
-    public static NetworkService Network { get; } = new();
+
+    private ServiceProvider? _services;
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -53,47 +57,98 @@ public partial class App : Application
         CurrentTheme = LoadThemeFromSettings();
         ApplyThemeInternal(CurrentTheme, saveToSettings: false);
 
-        var saved = ConfigService.ReadAutoLoginConfig();
+        // Композиционный корень: все сервисы и окна — из DI-контейнера (как на сервере).
+        _services = BuildServices();
+        var network = _services.GetRequiredService<INetworkService>();
+        var config = _services.GetRequiredService<IConfigService>();
+        var sessions = _services.GetRequiredService<ISessionContext>();
+
+        var saved = config.ReadAutoLoginConfig();
         if (saved != null)
         {
             Log.Information("Auto-login attempt userId={UserId}", saved.UserId);
-            var session = ConfigService.TryAutoLoginBlocking(Network, saved, timeoutMs: 5000);
+            var session = config.TryAutoLoginBlocking(saved, timeoutMs: 5000);
             if (session != null)
             {
-                var mainWindow = new MainWindow(session.UserId, session.UserName, session.Token,
-                    ConfigService.DefaultServerUrl, session.PublicKey, session.PrivateKey, session.Role, Network);
-                MainWindow = mainWindow;
-                ShutdownMode = ShutdownMode.OnMainWindowClose;
-                mainWindow.Show();
+                sessions.Set(new UserSession(session.UserId, session.UserName, session.Token,
+                    ConfigService.DefaultServerUrl, session.PublicKey, session.PrivateKey, session.Role));
+                ShowMainWindow();
                 return;
             }
             Log.Warning("Auto-login failed, showing login window");
         }
 
-        var loginWindow = new LoginWindow(Network);
+        var loginWindow = _services.GetRequiredService<LoginWindow>();
         bool? result = loginWindow.ShowDialog();
 
-        if (result == true && loginWindow.AuthenticatedUserId > 0)
+        // сессию в контекст кладёт LoginViewModel при успешном входе
+        if (result == true && sessions.Current != null)
         {
-            var mainWindow = new MainWindow(loginWindow.AuthenticatedUserId, loginWindow.AuthenticatedUserName,
-                loginWindow.Token, loginWindow.ServerUrl, loginWindow.PublicKeyPem, loginWindow.PrivateKeyPem,
-                loginWindow.AuthenticatedUserRole, Network);
-            MainWindow = mainWindow;
-            ShutdownMode = ShutdownMode.OnMainWindowClose;
-            mainWindow.Show();
+            ShowMainWindow();
         }
         else
         {
             Log.Information("Login cancelled - shutting down");
-            Network.Disconnect();
+            network.Disconnect();
             Log.CloseAndFlush();
             Shutdown();
         }
     }
 
+    private void ShowMainWindow()
+    {
+        var mainWindow = _services!.GetRequiredService<MainWindow>();
+        MainWindow = mainWindow;
+        ShutdownMode = ShutdownMode.OnMainWindowClose;
+        mainWindow.Show();
+    }
+
+    /// <summary>
+    /// Регистрация сервисов приложения: транспорт/конфиг/сессия/диалоги — singleton'и,
+    /// окна и ViewModel'и — transient. <see cref="UserSession"/> резолвится из контекста
+    /// сессии (создаётся при входе, до первого создания MainWindow).
+    /// </summary>
+    private static ServiceProvider BuildServices()
+    {
+        var services = new ServiceCollection();
+
+        services.AddSingleton<INetworkService, NetworkService>();
+        services.AddSingleton<IConfigService, ConfigService>();
+        services.AddSingleton<ISessionContext, SessionContext>();
+        services.AddSingleton<IDialogService, DialogService>();
+
+        services.AddSingleton<CryptoService>();
+        services.AddSingleton<DialogManager>();
+        services.AddSingleton<FileTransferManager>();
+        services.AddSingleton<ChannelCrypto>();
+
+        // крипто-оркестрация Direct и каналов (тестируема через INetworkService-фейк)
+        services.AddSingleton<IContactPublicKeyService, ContactPublicKeyService>();
+        services.AddSingleton<IChannelKeyService, ChannelKeyService>();
+        services.AddSingleton<IDirectMessageService, DirectMessageService>();
+
+        services.AddSingleton<WindowFactory>();
+        services.AddSingleton<IWindowFactory>(sp => sp.GetRequiredService<WindowFactory>());
+
+        services.AddTransient<UserSession>(sp =>
+            sp.GetRequiredService<ISessionContext>().Current
+            ?? throw new InvalidOperationException("Сессия не установлена: сначала вход/автологин"));
+
+        services.AddTransient<LoginViewModel>();
+        services.AddTransient<MainViewModel>();
+        services.AddTransient<AuditLogViewModel>();
+
+        services.AddTransient<LoginWindow>();
+        services.AddTransient<MainWindow>();
+        services.AddTransient<AuditLogWindow>();
+
+        return services.BuildServiceProvider();
+    }
+
     protected override void OnExit(ExitEventArgs e)
     {
         Log.Information("=== SecureChat Client shutdown ===");
+        _services?.Dispose();
         Log.CloseAndFlush();
         base.OnExit(e);
     }

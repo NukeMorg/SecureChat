@@ -1,5 +1,6 @@
 using System;
 using Microsoft.Data.Sqlite;
+using SecureChat.Server;
 using Serilog;
 using ILogger = Serilog.ILogger;
 
@@ -8,21 +9,20 @@ namespace SecureChat.Server.Auth;
 /// <summary>SQLite-реализация <see cref="ISessionRepository"/> (единственный владелец SQL сессий).</summary>
 public class SessionRepository : ISessionRepository
 {
-    private readonly string _connectionString;
+    private readonly IDbConnectionFactory _factory;
     private readonly IJwtTokenService _tokens;
 
     private static readonly ILogger Log = Serilog.Log.ForContext<SessionRepository>();
 
-    public SessionRepository(string connectionString, IJwtTokenService tokens)
+    public SessionRepository(IDbConnectionFactory factory, IJwtTokenService tokens)
     {
-        _connectionString = connectionString;
+        _factory = factory;
         _tokens = tokens;
     }
 
     public void Initialize()
     {
-        using var conn = new SqliteConnection(_connectionString);
-        conn.Open();
+        using var conn = _factory.OpenConnection();
         var cmd = conn.CreateCommand();
         cmd.CommandText = @"
             CREATE TABLE IF NOT EXISTS Sessions (
@@ -37,8 +37,7 @@ public class SessionRepository : ISessionRepository
 
     public void Create(int userId, IssuedToken issued)
     {
-        using var conn = new SqliteConnection(_connectionString);
-        conn.Open();
+        using var conn = _factory.OpenConnection();
         var cmd = conn.CreateCommand();
         cmd.CommandText = @"
             INSERT INTO Sessions (Jti, UserId, CreatedAt, ExpiresAt)
@@ -56,8 +55,7 @@ public class SessionRepository : ISessionRepository
         var info = _tokens.Validate(token);
         if (info == null) return null;
 
-        using var conn = new SqliteConnection(_connectionString);
-        conn.Open();
+        using var conn = _factory.OpenConnection();
         Cleanup(conn);
         var cmd = conn.CreateCommand();
         cmd.CommandText = @"
@@ -76,8 +74,7 @@ public class SessionRepository : ISessionRepository
         var info = _tokens.Validate(token);
         if (info == null) return;
 
-        using var conn = new SqliteConnection(_connectionString);
-        conn.Open();
+        using var conn = _factory.OpenConnection();
         var cmd = conn.CreateCommand();
         cmd.CommandText = "DELETE FROM Sessions WHERE Jti = @jti";
         cmd.Parameters.AddWithValue("@jti", info.Jti);
@@ -87,8 +84,7 @@ public class SessionRepository : ISessionRepository
 
     public void RevokeAllForUser(int userId)
     {
-        using var conn = new SqliteConnection(_connectionString);
-        conn.Open();
+        using var conn = _factory.OpenConnection();
         var cmd = conn.CreateCommand();
         cmd.CommandText = "DELETE FROM Sessions WHERE UserId = @uid";
         cmd.Parameters.AddWithValue("@uid", userId);

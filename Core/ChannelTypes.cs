@@ -8,16 +8,20 @@ namespace SecureChat.Core;
 /// GroupKey передаётся в зашифрованном виде через 1-1 RSA + AES-GCM.
 /// </summary>
 
-/// <summary>Создание канала (HR/Admin). Имя: 1–100 символов, уникально.</summary>
+/// <summary>
+/// Создание чата (доступно любому пользователю). Имя: 1–100 символов, уникально.
+/// Type: "Group" — пишут все участники; "Channel" — трансляция, публикуют владелец и админы.
+/// </summary>
 public class CreateChannelPayload
 {
     [JsonPropertyName("Name")] public string Name { get; set; } = "";
+    [JsonPropertyName("Type")] public string Type { get; set; } = "Group";
 }
 
 /// <summary>Ответ на создание канала.</summary>
 public class CreateChannelResponsePayload
 {
-    [JsonPropertyName("Status")] public string Status { get; set; } = ""; // "Ok", "Forbidden", "InvalidName", "NameExists"
+    [JsonPropertyName("Status")] public string Status { get; set; } = ""; // "Ok", "Forbidden", "InvalidName", "InvalidType", "NameExists"
     [JsonPropertyName("ChannelId")] public string ChannelId { get; set; } = "";
 }
 
@@ -29,6 +33,8 @@ public class ChannelDto
     [JsonPropertyName("OwnerId")] public int OwnerId { get; set; }
     [JsonPropertyName("OwnerName")] public string OwnerName { get; set; } = "";
     [JsonPropertyName("MembersCount")] public int MembersCount { get; set; }
+    [JsonPropertyName("Type")] public string Type { get; set; } = "Group";              // "Group" | "Channel"
+    [JsonPropertyName("MyRole")] public string MyRole { get; set; } = "Member";         // роль вызывающего: "Owner" | "Admin" | "Member"
 }
 
 /// <summary>Список каналов пользователя.</summary>
@@ -42,7 +48,7 @@ public class ChannelMemberDto
 {
     [JsonPropertyName("UserId")] public int UserId { get; set; }
     [JsonPropertyName("UserName")] public string UserName { get; set; } = "";
-    [JsonPropertyName("Role")] public string Role { get; set; } = "Member"; // "Owner" | "Member"
+    [JsonPropertyName("Role")] public string Role { get; set; } = "Member"; // "Owner" | "Admin" | "Member" (роль в канале, не серверная)
     [JsonPropertyName("IsOnline")] public bool IsOnline { get; set; }
 }
 
@@ -53,18 +59,26 @@ public class ChannelMembersPayload
     [JsonPropertyName("Members")] public List<ChannelMemberDto> Members { get; set; } = new();
 }
 
-/// <summary>Добавление участника (HR/Admin). После успеха пригласивший выполняет ротацию GroupKey.</summary>
+/// <summary>Добавление участника (владелец/админ канала). После успеха пригласивший выполняет ротацию GroupKey.</summary>
 public class AddChannelMemberPayload
 {
     [JsonPropertyName("ChannelId")] public string ChannelId { get; set; } = "";
     [JsonPropertyName("UserId")] public int UserId { get; set; }
 }
 
-/// <summary>Удаление участника (HR/Admin). После успеха выполняется ротация GroupKey.</summary>
+/// <summary>Удаление участника (владелец/админ канала). После успеха выполняется ротация GroupKey.</summary>
 public class RemoveChannelMemberPayload
 {
     [JsonPropertyName("ChannelId")] public string ChannelId { get; set; } = "";
     [JsonPropertyName("UserId")] public int UserId { get; set; }
+}
+
+/// <summary>Назначение/снятие админа канала (только владелец или серверный Admin).</summary>
+public class SetChannelMemberRolePayload
+{
+    [JsonPropertyName("ChannelId")] public string ChannelId { get; set; } = "";
+    [JsonPropertyName("UserId")] public int UserId { get; set; }
+    [JsonPropertyName("Role")] public string Role { get; set; } = "Member"; // "Admin" | "Member"
 }
 
 /// <summary>Вход/выход текущего соединения в SignalR-группу канала (проверяется членство).</summary>
@@ -108,6 +122,14 @@ public class ChannelMemberRemovedPayload
 {
     [JsonPropertyName("ChannelId")] public string ChannelId { get; set; } = "";
     [JsonPropertyName("UserId")] public int UserId { get; set; }
+}
+
+/// <summary>Событие: изменилась роль участника канала (назначение/снятие админа).</summary>
+public class ChannelMemberRoleChangedPayload
+{
+    [JsonPropertyName("ChannelId")] public string ChannelId { get; set; } = "";
+    [JsonPropertyName("UserId")] public int UserId { get; set; }
+    [JsonPropertyName("Role")] public string Role { get; set; } = "Member"; // "Admin" | "Member"
 }
 
 /// <summary>Исходящее сообщение канала. Шифртекст — AES-256-GCM на MessageKey из ratchet.</summary>

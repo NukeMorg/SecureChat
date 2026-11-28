@@ -37,7 +37,7 @@ public class CryptoService
         RandomNumberGenerator.Fill(nonce);
         byte[] ciphertext = new byte[plaintext.Length];
         byte[] tag = new byte[16];
-        using var aes = new AesGcm(key);
+        using var aes = new AesGcm(key, tagSizeInBytes: 16); // явный размер тега (SYSLIB0053)
         aes.Encrypt(nonce, plaintext, ciphertext, tag);
         return (ciphertext, nonce, tag);
     }
@@ -46,7 +46,7 @@ public class CryptoService
     public byte[] AesGcmDecrypt(byte[] key, byte[] nonce, byte[] ciphertext, byte[] tag)
     {
         byte[] plaintext = new byte[ciphertext.Length];
-        using var aes = new AesGcm(key);
+        using var aes = new AesGcm(key, tagSizeInBytes: 16);
         aes.Decrypt(nonce, ciphertext, tag, plaintext);
         return plaintext;
     }

@@ -374,7 +374,7 @@ public class UnbanUserPayload
 }
 
 /// <summary>
-/// Запрос смены роли (только Admin): "Admin" | "Manager" | "Employee".
+/// Запрос смены роли (только Admin): "Admin" | "Employee".
 /// </summary>
 public class ChangeRolePayload
 {
@@ -397,6 +397,15 @@ public class ChangePasswordPayload
 {
     [JsonPropertyName("CurrentPassword")] public string CurrentPassword { get; set; } = "";
     [JsonPropertyName("NewPassword")] public string NewPassword { get; set; } = "";
+}
+
+/// <summary>
+/// Публикация/обновление публичного RSA-ключа (вход с нового устройства, где ключи
+/// сгенерированы заново). Сервер проверяет формат PEM и сохраняет; сессия должна быть активна.
+/// </summary>
+public class UpdatePublicKeyPayload
+{
+    [JsonPropertyName("PublicKey")] public string PublicKey { get; set; } = "";
 }
 
 /// <summary>

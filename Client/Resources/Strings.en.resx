@@ -52,10 +52,12 @@
   <data name="MiUnban" xml:space="preserve"><value>Unban selected user...</value></data>
   <data name="MiChangeRole" xml:space="preserve"><value>Change role of selected user...</value></data>
   <data name="MiAuditLog" xml:space="preserve"><value>Audit log...</value></data>
-  <data name="MiCreateChannel" xml:space="preserve"><value>Create channel...</value></data>
-  <data name="CreateChannelTooltip" xml:space="preserve"><value>Create channel</value></data>
+  <data name="MiCreateChannel" xml:space="preserve"><value>Create channel or group...</value></data>
+  <data name="CreateChannelTooltip" xml:space="preserve"><value>Create channel or group</value></data>
   <data name="MiAddMember" xml:space="preserve"><value>Add member...</value></data>
   <data name="MiRemoveMember" xml:space="preserve"><value>Remove member...</value></data>
+  <data name="MiAppointAdmin" xml:space="preserve"><value>Make channel admin...</value></data>
+  <data name="MiRevokeAdmin" xml:space="preserve"><value>Revoke channel admin...</value></data>
   <data name="MiRefreshChannels" xml:space="preserve"><value>Refresh list</value></data>
   <data name="MiText" xml:space="preserve"><value>Current chat to text file...</value></data>
   <data name="MiConsole" xml:space="preserve"><value>Current chat to console...</value></data>
@@ -67,6 +69,9 @@
   <data name="SendTooltip" xml:space="preserve"><value>Send (Ctrl+Enter)</value></data>
   <data name="SelectRecipient" xml:space="preserve"><value>Select a recipient</value></data>
   <data name="SelectChannel" xml:space="preserve"><value>Select a channel</value></data>
+  <data name="ChannelKindChannel" xml:space="preserve"><value>Channel</value></data>
+  <data name="ChannelKindGroup" xml:space="preserve"><value>Group</value></data>
+  <data name="ChannelReadOnlyHint" xml:space="preserve"><value>Only the channel owner and admins can post here.</value></data>
   <data name="SelectChatUser" xml:space="preserve"><value>Select a user in the contact list.</value></data>
   <data name="NoGroupKey" xml:space="preserve"><value>Channel key not received yet — wait for delivery from the owner.</value></data>
   <data name="MessageTooLong" xml:space="preserve"><value>Message is too long: 4000 characters max.</value></data>
@@ -77,4 +82,12 @@
   <data name="UnitBytes" xml:space="preserve"><value>B</value></data>
   <data name="UnitKilobytes" xml:space="preserve"><value>KB</value></data>
   <data name="UnitMegabytes" xml:space="preserve"><value>MB</value></data>
+  <data name="ChannelDialogTitle" xml:space="preserve"><value>Create channel or group</value></data>
+  <data name="ChannelNameLabel" xml:space="preserve"><value>Channel name (1–100 characters)</value></data>
+  <data name="TypeGroupRadio" xml:space="preserve"><value>Group — everyone can post</value></data>
+  <data name="TypeChannelRadio" xml:space="preserve"><value>Channel — owner and admins post</value></data>
+  <data name="TypeChannelHint" xml:space="preserve"><value>In a channel, other members can only read; the owner can appoint admins.</value></data>
+  <data name="ParticipantsLabel" xml:space="preserve"><value>Participants (select from the list or search by name/ID):</value></data>
+  <data name="BtnCreate" xml:space="preserve"><value>Create</value></data>
+  <data name="BtnCancel" xml:space="preserve"><value>Cancel</value></data>
 </root>

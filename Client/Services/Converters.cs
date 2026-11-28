@@ -45,6 +45,16 @@ namespace SecureChat.Client.Services
             => throw new NotImplementedException();
     }
 
+    // Конвертер bool → инвертированный bool (TwoWay: для пары взаимно исключающих радиокнопок).
+    public class InverseBoolConverter : IValueConverter
+    {
+        public object Convert(object value, Type targetType, object parameter, CultureInfo culture)
+            => value is bool b ? !b : (object)false;
+
+        public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture)
+            => value is bool b ? !b : (object)false;
+    }
+
     // Конвертер, извлекающий имя файла из полного пути.
     public class FileNameConverter : IValueConverter
     {

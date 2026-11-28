@@ -12,28 +12,24 @@ namespace SecureChat.Client.Services;
 /// Каждый метод протокола — типизированный вызов хаб-метода; входящие события
 /// пробрасываются наружу без изменений, поэтому окна не зависят от транспорта.
 /// </summary>
-public class NetworkService
+/// <remarks>
+/// InvokeAsync потокобезопасен — последовательные вызовы НЕ сериализуются глобальным
+/// семафором: передача 10 МБ файла больше не блокирует Ack'и и статусы.
+/// </remarks>
+public class NetworkService : INetworkService
 {
     private HubConnection? _hub;
     private HelloPayload? _lastHello;
-    private readonly SemaphoreSlim _sendLock = new(1, 1);
 
     private static readonly ILogger Log = Serilog.Log.ForContext<NetworkService>();
 
-    public event Action<SendEmailCodeResponsePayload>? OnSendEmailCodeResponse;
+    // события — только push-уведомления сервера; запрос-ответ идёт через typed-методы ниже
     public event Action<IncomingMessagePayload>? OnIncomingMessage;
     public event Action<DeliveryStatusPayload>? OnDeliveryStatus;
-    public event Action<PublicKeyResponsePayload>? OnPublicKeyResponse;
     public event Action<UserProfileUpdatedPayload>? OnUserProfileUpdated;
-    public event Action<UserInfoResponsePayload>? OnUserInfoResponse;
-    public event Action<ContactListPayload>? OnContactList;
     public event Action<string>? OnError;
     public event Action? OnConnected;
     public event Action? OnDisconnected;
-    public event Action<LoginResponsePayload>? OnLoginResponse;
-    public event Action<RegisterAccountResponsePayload>? OnRegisterAccountResponse;
-    public event Action<HelloResponsePayload>? OnHelloResponse;
-    public event Action<AddContactResponsePayload>? OnAddContactResponse;
     public event Action<int>? OnUserOnline;
     public event Action<int>? OnUserOffline;
     public event Action<string>? OnBanned;
@@ -41,6 +37,7 @@ public class NetworkService
     public event Action<ChannelKeyRotatedPayload>? OnChannelKeyRotated;
     public event Action<ChannelMemberAddedPayload>? OnChannelMemberAdded;
     public event Action<ChannelMemberRemovedPayload>? OnChannelMemberRemoved;
+    public event Action<ChannelMemberRoleChangedPayload>? OnChannelMemberRoleChanged;
     public event Action<IncomingChannelMessagePayload>? OnIncomingChannelMessage;
     public event Action<MessageEditedPayload>? OnMessageEdited;
     public event Action<MessageDeletedPayload>? OnMessageDeleted;
@@ -105,18 +102,21 @@ public class NetworkService
         if (wasActive) OnDisconnected?.Invoke();
     }
 
-    // ---------- Хаб-методы: аутентификация ----------
+    // ---------- Хаб-методы: аутентификация (typed invoke) ----------
 
-    public Task LoginAsync(LoginPayload payload) => InvokeAsync("Login", payload);
+    public Task<LoginResponsePayload?> LoginAsync(LoginPayload payload) =>
+        InvokeWithResultAsync<LoginResponsePayload>("Login", payload);
 
-    public Task SendEmailCodeAsync(SendEmailCodePayload payload) => InvokeAsync("SendEmailCode", payload);
+    public Task<SendEmailCodeResponsePayload?> SendEmailCodeAsync(SendEmailCodePayload payload) =>
+        InvokeWithResultAsync<SendEmailCodeResponsePayload>("SendEmailCode", payload);
 
-    public Task RegisterAccountAsync(RegisterAccountPayload payload) => InvokeAsync("RegisterAccount", payload);
+    public Task<RegisterAccountResponsePayload?> RegisterAccountAsync(RegisterAccountPayload payload) =>
+        InvokeWithResultAsync<RegisterAccountResponsePayload>("RegisterAccount", payload);
 
-    public Task HelloAsync(HelloPayload payload)
+    public Task<HelloResponsePayload?> HelloAsync(HelloPayload payload)
     {
         _lastHello = payload;
-        return InvokeAsync("Hello", payload);
+        return InvokeWithResultAsync<HelloResponsePayload>("Hello", payload);
     }
 
     // ---------- Хаб-методы: чаты и контакты ----------
@@ -128,13 +128,17 @@ public class NetworkService
     public Task<HistoryResponsePayload?> GetHistoryAsync(GetHistoryRequestPayload payload) =>
         InvokeWithResultAsync<HistoryResponsePayload>("GetHistory", payload);
 
-    public Task GetContactsAsync() => InvokeAsync("GetContacts");
+    public Task<ContactListPayload?> GetContactsAsync() =>
+        InvokeWithResultAsync<ContactListPayload>("GetContacts", null);
 
-    public Task GetPublicKeyAsync(GetPublicKeyPayload payload) => InvokeAsync("GetPublicKey", payload);
+    public Task<PublicKeyResponsePayload?> GetPublicKeyAsync(GetPublicKeyPayload payload) =>
+        InvokeWithResultAsync<PublicKeyResponsePayload>("GetPublicKey", payload);
 
-    public Task GetUserInfoAsync(GetUserInfoPayload payload) => InvokeAsync("GetUserInfo", payload);
+    public Task<UserInfoResponsePayload?> GetUserInfoAsync(GetUserInfoPayload payload) =>
+        InvokeWithResultAsync<UserInfoResponsePayload>("GetUserInfo", payload);
 
-    public Task AddContactAsync(AddContactPayload payload) => InvokeAsync("AddContact", payload);
+    public Task<AddContactResponsePayload?> AddContactAsync(AddContactPayload payload) =>
+        InvokeWithResultAsync<AddContactResponsePayload>("AddContact", payload);
 
     public Task UpdateProfileAsync(UpdateProfilePayload payload) => InvokeAsync("UpdateProfile", payload);
 
@@ -189,6 +193,9 @@ public class NetworkService
     public Task<SimpleStatusPayload?> RemoveChannelMemberAsync(RemoveChannelMemberPayload payload) =>
         InvokeWithResultAsync("RemoveChannelMember", payload);
 
+    public Task<SimpleStatusPayload?> SetChannelMemberRoleAsync(SetChannelMemberRolePayload payload) =>
+        InvokeWithResultAsync("SetChannelMemberRole", payload);
+
     public Task SendGroupKeyDeliveryAsync(GroupKeyDeliveryPayload payload) =>
         InvokeAsync("SendGroupKeyDelivery", payload);
 
@@ -209,6 +216,11 @@ public class NetworkService
     public Task<SimpleStatusPayload?> DeleteMessageAsync(DeleteMessagePayload payload) =>
         InvokeWithResultAsync("DeleteMessage", payload);
 
+    // ---------- Публичный ключ ----------
+
+    public Task<SimpleStatusPayload?> UpdatePublicKeyAsync(UpdatePublicKeyPayload payload) =>
+        InvokeWithResultAsync("UpdatePublicKey", payload);
+
     /// <summary>Вызов хаб-метода с ответом-статусом (Admin-операции, смена пароля).</summary>
     private Task<SimpleStatusPayload?> InvokeWithResultAsync(string methodName, object payload) =>
         InvokeWithResultAsync<SimpleStatusPayload>(methodName, payload);
@@ -220,7 +232,6 @@ public class NetworkService
         if (hub == null || hub.State != HubConnectionState.Connected || methodName == null)
             return default;
 
-        await _sendLock.WaitAsync();
         try
         {
             if (payload == null)
@@ -232,17 +243,13 @@ public class NetworkService
             Log.Error(ex, "Send error {Method}", methodName);
             return default;
         }
-        finally
-        {
-            _sendLock.Release();
-        }
     }
 
     /// <summary>Отзыв сессии на сервере (Logout). Сбрасывает сохранённый Hello.</summary>
-    public async Task LogoutAsync()
+    public Task<SimpleStatusPayload?> LogoutAsync()
     {
         _lastHello = null;
-        await InvokeAsync("Logout");
+        return InvokeWithResultAsync<SimpleStatusPayload>("Logout");
     }
 
     /// <summary>Отключение с опциональным отзывом сессии перед закрытием соединения.</summary>
@@ -263,7 +270,6 @@ public class NetworkService
             return;
         }
 
-        await _sendLock.WaitAsync();
         try
         {
             if (payload == null)
@@ -276,26 +282,14 @@ public class NetworkService
             Log.Error(ex, "Send error {Method}", methodName);
             OnError?.Invoke($"Ошибка отправки: {ex.Message}");
         }
-        finally
-        {
-            _sendLock.Release();
-        }
     }
 
     private void RegisterHandlers()
     {
         var hub = _hub!;
-        hub.On<SendEmailCodeResponsePayload>("SendEmailCodeResponse", p => OnSendEmailCodeResponse?.Invoke(p));
-        hub.On<LoginResponsePayload>("LoginResponse", p => OnLoginResponse?.Invoke(p));
-        hub.On<RegisterAccountResponsePayload>("RegisterAccountResponse", p => OnRegisterAccountResponse?.Invoke(p));
-        hub.On<HelloResponsePayload>("HelloResponse", p => OnHelloResponse?.Invoke(p));
         hub.On<IncomingMessagePayload>("IncomingMessage", p => OnIncomingMessage?.Invoke(p));
         hub.On<DeliveryStatusPayload>("DeliveryStatus", p => OnDeliveryStatus?.Invoke(p));
-        hub.On<PublicKeyResponsePayload>("PublicKeyResponse", p => OnPublicKeyResponse?.Invoke(p));
-        hub.On<ContactListPayload>("ContactList", p => OnContactList?.Invoke(p));
         hub.On<UserProfileUpdatedPayload>("UserProfileUpdated", p => OnUserProfileUpdated?.Invoke(p));
-        hub.On<UserInfoResponsePayload>("UserInfoResponse", p => OnUserInfoResponse?.Invoke(p));
-        hub.On<AddContactResponsePayload>("AddContactResponse", p => OnAddContactResponse?.Invoke(p));
         hub.On<OnlineStatusPayload>("UserOnline", p => OnUserOnline?.Invoke(p.UserId));
         hub.On<OnlineStatusPayload>("UserOffline", p => OnUserOffline?.Invoke(p.UserId));
         hub.On<SimpleStatusPayload>("Error", p => OnError?.Invoke(p?.Status ?? "UnknownError"));
@@ -304,6 +298,7 @@ public class NetworkService
         hub.On<ChannelKeyRotatedPayload>("ChannelKeyRotated", p => OnChannelKeyRotated?.Invoke(p));
         hub.On<ChannelMemberAddedPayload>("ChannelMemberAdded", p => OnChannelMemberAdded?.Invoke(p));
         hub.On<ChannelMemberRemovedPayload>("ChannelMemberRemoved", p => OnChannelMemberRemoved?.Invoke(p));
+        hub.On<ChannelMemberRoleChangedPayload>("ChannelMemberRoleChanged", p => OnChannelMemberRoleChanged?.Invoke(p));
         hub.On<IncomingChannelMessagePayload>("IncomingChannelMessage", p => OnIncomingChannelMessage?.Invoke(p));
         hub.On<MessageEditedPayload>("MessageEdited", p => OnMessageEdited?.Invoke(p));
         hub.On<MessageDeletedPayload>("MessageDeleted", p => OnMessageDeleted?.Invoke(p));
@@ -318,7 +313,14 @@ public class NetworkService
             try
             {
                 // новое соединение не аутентифицировано — восстанавливаем сессию
-                await hub.InvokeAsync("Hello", _lastHello);
+                var resp = await hub.InvokeAsync<HelloResponsePayload?>("Hello", _lastHello);
+                if (resp?.Status != "Ok")
+                {
+                    // сессия истекла/отозвана: не автологинимся мёртвым токеном и сообщаем UI
+                    // (раньше сервер слал событие Error{UnknownClient}, теперь ответ typed)
+                    _lastHello = null;
+                    OnError?.Invoke("UnknownClient");
+                }
             }
             catch (Exception ex)
             {

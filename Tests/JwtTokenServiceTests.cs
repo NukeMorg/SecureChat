@@ -43,7 +43,7 @@ public class JwtTokenServiceTests
     public void Issue_Validate_RoundTrip_PreservesClaims()
     {
         var service = CreateService(BuildOptions());
-        var issued = service.Issue(42, "Alice", "Manager");
+        var issued = service.Issue(42, "Alice", "Admin");
 
         Assert.False(string.IsNullOrEmpty(issued.Token));
         Assert.False(string.IsNullOrEmpty(issued.Jti));
@@ -54,7 +54,7 @@ public class JwtTokenServiceTests
         Assert.Equal(42, info!.UserId);
         Assert.Equal(issued.Jti, info.Jti);
         Assert.Equal("Alice", info.UserName);
-        Assert.Equal("Manager", info.Role);
+        Assert.Equal("Admin", info.Role);
     }
 
     [Fact]

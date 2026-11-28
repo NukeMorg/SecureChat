@@ -146,6 +146,32 @@ public class ChannelCryptoTests
         Assert.NotEqual(at2, at4);
         Assert.Equal(keyAt4, at4);
     }
+
+    [Fact]
+    public void Reset_WipesAllSessionState()
+    {
+        // singleton ChannelCrypto переживает смену аккаунта — Reset должен
+        // стереть ключи, версии, цепочки и кэш (иначе состояние прежней сессии
+        // протекает в новый аккаунт)
+        var crypto = new ChannelCrypto();
+        crypto.SetGroupKey("ch1", Key(1));
+        crypto.GetNextMessageKey("ch1", 5);
+        crypto.GetMessageKey("ch1", senderId: 5, iteration: 0);
+
+        crypto.Reset();
+
+        Assert.False(crypto.HasGroupKey("ch1"));
+        Assert.Equal(-1, crypto.GetKeyVersion("ch1"));
+        Assert.Null(crypto.GetGroupKey("ch1"));
+        Assert.Null(crypto.GetNextMessageKey("ch1", 5));
+        Assert.Null(crypto.GetMessageKey("ch1", 5, 0));
+        // после Reset ключ устанавливается заново и цепочка стартует с нуля
+        crypto.SetGroupKey("ch1", Key(2));
+        var fresh = crypto.GetNextMessageKey("ch1", 5);
+        Assert.NotNull(fresh);
+        Assert.Equal(0, fresh!.Value.Iteration);
+        Assert.NotEmpty(fresh.Value.MessageKey);
+    }
 }
 
 /// <summary>Прямой AES-GCM round-trip (единый крипто-стек).</summary>

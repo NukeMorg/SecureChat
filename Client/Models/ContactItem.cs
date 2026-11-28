@@ -5,24 +5,25 @@ namespace SecureChat.Client.Models;
 // Элемент списка контактов с уведомлением UI об изменениях (INotifyPropertyChanged)
 public class ContactItem : INotifyPropertyChanged
 {
-    private string _name = "";                       // «Сырое» имя без ID
+    private string _name = "";                       // Имя, заданное пользователем в профиле (UserName)
     private bool _isOnline;                          // Статус присутствия
     private string _statusText = "не в сети";        // Текст статуса для UI
 
     public int Id { get; set; }
 
-    // Отображаемое имя в формате "Имя (ID: N)"
+    // Отображаемое имя из профиля; если оно пустое — fallback на "User {Id}", чтобы UI не ломался
     public string Name
     {
-        get => $"{_name} (ID: {Id})";
+        get => string.IsNullOrWhiteSpace(_name) ? $"User {Id}" : _name;
         set
         {
             _name = value;
             OnPropertyChanged(nameof(Name));
+            OnPropertyChanged(nameof(RawName));
         }
     }
 
-    // Имя без ID (для внутреннего использования / обновления)
+    // Имя без fallback (для внутреннего использования / обновления)
     public string RawName
     {
         get => _name;

@@ -1,0 +1,14 @@
+# Нормализация окончаний строк: в индексе всегда LF, в рабочей копии — по платформе.
+* text=auto
+
+# Бинарные файлы — git не должен трогать их содержимое.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.ico binary
+*.pfx binary
+*.db binary
+*.db-shm binary
+*.db-wal binary
+*.dll binary
+*.exe binary

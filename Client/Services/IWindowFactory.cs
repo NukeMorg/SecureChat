@@ -12,12 +12,13 @@ namespace SecureChat.Client.Services;
 public interface IWindowFactory
 {
     SettingsWindow CreateSettings();
-    AuditLogWindow CreateAuditLog(NetworkService network);
+    AuditLogWindow CreateAuditLog();
     ProfileWindow CreateProfile(UserProfileDto profile);
     ChannelCreationWindow CreateChannelCreation(IEnumerable<ContactItem> contacts);
     PasswordDialog CreatePasswordDialog();
     HelpWindow CreateHelp();
     LoginWindow CreateLogin();
-    MainWindow CreateMain(int clientId, string userName, string token, string serverAddress,
-        string publicKeyPem, string privateKeyPem, string role, NetworkService network);
+
+    /// <summary>Главное окно: сессия должна быть уже установлена в ISessionContext.</summary>
+    MainWindow CreateMain();
 }

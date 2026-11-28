@@ -14,27 +14,29 @@ namespace SecureChat.Tests;
 public class SessionRepositoryTests : IDisposable
 {
     private readonly TempDbDirectory _tempDir;
-    private readonly Database _db;
+    private readonly SqliteConnectionFactory _factory;
+    private readonly IUserRepository _users;
     private readonly IJwtTokenService _tokens;
     private readonly ISessionRepository _sessions;
 
     public SessionRepositoryTests()
     {
         _tempDir = new TempDbDirectory();
-        _db = new Database(_tempDir.ConnectionString);
-        _db.Initialize();
+        _factory = new SqliteConnectionFactory(_tempDir.ConnectionString);
+        _factory.Initialize();
+        _users = new UserRepository(_factory);
         _tokens = new JwtTokenService(Options.Create(new JwtOptions
         {
             Secret = "session-repo-test-secret-0123456789abcdef-0123456789abcdef"
         }));
-        _sessions = new SessionRepository(_db.ConnectionString, _tokens);
+        _sessions = new SessionRepository(_factory, _tokens);
         _sessions.Initialize();
     }
 
     public void Dispose() => _tempDir.Dispose();
 
     private int RegisterUser(string email) =>
-        _db.RegisterUser(email, "Passw0rd!x", "User", "PK")
+        _users.RegisterUser(email, "Passw0rd!x", "User", "PK")
         ?? throw new InvalidOperationException($"RegisterUser failed for {email}");
 
     [Fact]
@@ -81,7 +83,7 @@ public class SessionRepositoryTests : IDisposable
         var issued = _tokens.Issue(userId, "User", "Employee");
         _sessions.Create(userId, issued);
 
-        _db.SetUserActive(userId, false);
+        _users.SetUserActive(userId, false);
 
         Assert.Null(_sessions.Validate(issued.Token));
     }

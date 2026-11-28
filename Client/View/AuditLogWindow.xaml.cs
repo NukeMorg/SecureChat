@@ -12,10 +12,10 @@ public partial class AuditLogWindow : Window
 {
     private readonly AuditLogViewModel _vm;
 
-    public AuditLogWindow(NetworkService network)
+    public AuditLogWindow(AuditLogViewModel vm)
     {
         InitializeComponent();
-        _vm = new AuditLogViewModel(network, new DialogService());
+        _vm = vm;
         DataContext = _vm;
 
         _vm.RequestClose += (_, _) => Close();

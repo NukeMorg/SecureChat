@@ -30,7 +30,7 @@ public class LocalizationTests
         Assert.True(missingInRu.Count == 0, $"Ключи отсутствуют в Strings.resx: {string.Join(", ", missingInRu)}");
 
         // русский и английский переводы ключевых строк должны отличаться (не копия)
-        foreach (var key in new[] { "MiCreateChannel", "CreateChannelTooltip" })
+        foreach (var key in new[] { "MiCreateChannel", "CreateChannelTooltip", "ChannelKindChannel", "ChannelKindGroup", "ChannelReadOnlyHint" })
         {
             string ru = ruSet.GetString(key)!;
             string en = enSet.GetString(key)!;

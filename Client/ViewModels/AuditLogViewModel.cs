@@ -14,7 +14,7 @@ namespace SecureChat.Client.ViewModels;
 /// </summary>
 public partial class AuditLogViewModel : ObservableObject
 {
-    private readonly NetworkService _network;
+    private readonly INetworkService _network;
     private readonly IDialogService _dialogs;
 
     public ObservableCollection<AuditLogEntry> Entries { get; } = new();
@@ -24,7 +24,7 @@ public partial class AuditLogViewModel : ObservableObject
     /// <summary>Представление закрывает окно (отказ в доступе).</summary>
     public event EventHandler? RequestClose;
 
-    public AuditLogViewModel(NetworkService network, IDialogService dialogs)
+    public AuditLogViewModel(INetworkService network, IDialogService dialogs)
     {
         _network = network;
         _dialogs = dialogs;
