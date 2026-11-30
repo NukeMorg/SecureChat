@@ -44,9 +44,34 @@ public class NetworkService : INetworkService
 
     public bool IsConnected => _hub?.State == HubConnectionState.Connected;
 
+    /// <summary>Адрес сервера, к которому реально выполнено последнее подключение (после fallback).</summary>
+    public string ActiveServerUrl { get; private set; } = "";
+
     // ---------- Подключение ----------
 
-    public async Task ConnectAsync(string serverUrl)
+    /// <inheritdoc />
+    public async Task ConnectAsync(string serverUrl, string? fallbackUrl = null)
+    {
+        // fallback не требуется: не задан или приводит к тому же хаб-адресу (Server:Url = localhost в dev)
+        bool tryFallback = fallbackUrl != null &&
+            !string.Equals(NormalizeHubUrl(serverUrl), NormalizeHubUrl(fallbackUrl!), StringComparison.OrdinalIgnoreCase);
+
+        try
+        {
+            await ConnectCoreAsync(serverUrl, raiseOnError: !tryFallback);
+            return;
+        }
+        catch (Exception ex)
+        {
+            if (!tryFallback) throw;
+            // провал основного адреса — молча для пользователя, только Warning в лог
+            Log.Warning(ex, "Connect to {Url} failed, retrying on fallback {Fallback}", serverUrl, fallbackUrl);
+        }
+
+        await ConnectCoreAsync(fallbackUrl!);
+    }
+
+    private async Task ConnectCoreAsync(string serverUrl, bool raiseOnError = true)
     {
         if (IsConnected) return;
 
@@ -70,13 +95,15 @@ public class NetworkService : INetworkService
             _hub.Closed += OnHubClosed;
 
             await _hub.StartAsync();
+            ActiveServerUrl = serverUrl;
             Log.Information("Connected to {Url}", hubUrl);
             OnConnected?.Invoke();
         }
         catch (Exception ex)
         {
             Log.Error(ex, "Failed to connect to {Url}", hubUrl);
-            OnError?.Invoke($"Ошибка подключения к {hubUrl}: {ex.Message}");
+            if (raiseOnError)
+                OnError?.Invoke($"Ошибка подключения к {hubUrl}: {ex.Message}");
             Disconnect();
             throw;
         }

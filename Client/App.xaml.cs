@@ -58,7 +58,7 @@ public partial class App : Application
         ApplyThemeInternal(CurrentTheme, saveToSettings: false);
 
         // Композиционный корень: все сервисы и окна — из DI-контейнера (как на сервере).
-        _services = BuildServices();
+        _services = BuildServices(configuration);
         var network = _services.GetRequiredService<INetworkService>();
         var config = _services.GetRequiredService<IConfigService>();
         var sessions = _services.GetRequiredService<ISessionContext>();
@@ -71,7 +71,7 @@ public partial class App : Application
             if (session != null)
             {
                 sessions.Set(new UserSession(session.UserId, session.UserName, session.Token,
-                    ConfigService.DefaultServerUrl, session.PublicKey, session.PrivateKey, session.Role));
+                    network.ActiveServerUrl, session.PublicKey, session.PrivateKey, session.Role));
                 ShowMainWindow();
                 return;
             }
@@ -108,10 +108,11 @@ public partial class App : Application
     /// окна и ViewModel'и — transient. <see cref="UserSession"/> резолвится из контекста
     /// сессии (создаётся при входе, до первого создания MainWindow).
     /// </summary>
-    private static ServiceProvider BuildServices()
+    private static ServiceProvider BuildServices(IConfiguration configuration)
     {
         var services = new ServiceCollection();
 
+        services.AddSingleton<IConfiguration>(configuration);
         services.AddSingleton<INetworkService, NetworkService>();
         services.AddSingleton<IConfigService, ConfigService>();
         services.AddSingleton<ISessionContext, SessionContext>();

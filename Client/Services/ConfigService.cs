@@ -2,6 +2,7 @@ using System.IO;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Extensions.Configuration;
 using SecureChat.Core;
 using Serilog;
 
@@ -21,19 +22,50 @@ public sealed record SavedCredentials(string PublicKeyPem, string PrivateKeyPem,
 /// </summary>
 public sealed class ConfigService : IConfigService
 {
-    /// <summary>Адрес сервера по умолчанию (константа протокола, не состояние).</summary>
+    /// <summary>Fallback-адрес для локальной разработки (без appsettings.json рядом с exe).</summary>
     public const string DefaultServerUrl = "ws://localhost:9000/";
 
     private readonly INetworkService _network;
 
     private static readonly ILogger Log = Serilog.Log.ForContext(typeof(ConfigService));
 
-    public ConfigService(INetworkService network) => _network = network;
+    /// <inheritdoc />
+    public string ServerUrl { get; }
+
+    public ConfigService(INetworkService network, IConfiguration configuration)
+    {
+        _network = network;
+        // Приоритет: override в config.json → "Server:Url" из appsettings.json → локальный dev-адрес.
+        ServerUrl = ReadServerUrlOverride()
+            ?? NonEmpty(configuration["Server:Url"])
+            ?? DefaultServerUrl;
+        Log.Information("Server URL: {ServerUrl}", ServerUrl);
+    }
 
     private static string ConfigDir =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SecureChat");
 
     private static string ConfigFile => Path.Combine(ConfigDir, "config.json");
+
+    private static string? NonEmpty(string? value) =>
+        string.IsNullOrWhiteSpace(value) ? null : value;
+
+    /// <summary>Ручной override адреса сервера ("ServerUrl" в config.json) — смена без пересборки клиента.</summary>
+    private static string? ReadServerUrlOverride()
+    {
+        try
+        {
+            if (!File.Exists(ConfigFile)) return null;
+            var cfg = JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(ConfigFile));
+            if (cfg != null && cfg.TryGetValue("ServerUrl", out var url))
+                return NonEmpty(url);
+        }
+        catch (Exception ex)
+        {
+            Log.Warning(ex, "Failed to read ServerUrl from config.json");
+        }
+        return null;
+    }
 
     /// <summary>Читает сохранённые ключи и предзаполнение формы входа; null — файла нет.</summary>
     public SavedCredentials? ReadSavedCredentials()
@@ -145,7 +177,7 @@ public sealed class ConfigService : IConfigService
                 using var cts = new CancellationTokenSource(timeoutMs);
                 try
                 {
-                    await _network.ConnectAsync(DefaultServerUrl).WaitAsync(cts.Token);
+                    await _network.ConnectAsync(ServerUrl, DefaultServerUrl).WaitAsync(cts.Token);
 
                     // Hello возвращает ответ прямо из вызова — событий-подтверждений не нужно
                     var resp = await _network.HelloAsync(

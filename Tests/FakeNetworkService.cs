@@ -82,7 +82,13 @@ public sealed class FakeNetworkService : INetworkService
 
     public bool IsConnected => SimulatedConnected;
 
-    public Task ConnectAsync(string serverUrl) => Task.CompletedTask;
+    public string ActiveServerUrl { get; private set; } = "";
+
+    public Task ConnectAsync(string serverUrl, string? fallbackUrl = null)
+    {
+        ActiveServerUrl = serverUrl;
+        return Task.CompletedTask;
+    }
     public void Disconnect() { }
     public Task DisconnectAsync(bool logout = false) => Task.CompletedTask;
 

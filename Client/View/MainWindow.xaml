@@ -149,8 +149,6 @@
                 <Separator/>
                 <MenuItem Header="{Binding [MiMyProfile], Source={x:Static local:LocalizationSource.Instance}}" Command="{Binding ShowMyProfileCommand}"/>
                 <MenuItem Header="{Binding [MiSelectedProfile], Source={x:Static local:LocalizationSource.Instance}}" Command="{Binding ShowSelectedProfileCommand}"/>
-                <Separator/>
-                <MenuItem Header="{Binding [MiShowPublicKey], Source={x:Static local:LocalizationSource.Instance}}" Command="{Binding ShowMyPublicKeyCommand}"/>
             </MenuItem>
 
             <!-- Администрирование (видно только роли Admin) -->

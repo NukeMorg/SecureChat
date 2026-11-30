@@ -154,7 +154,7 @@ public partial class LoginViewModel : ObservableObject
         try
         {
             if (!_network.IsConnected)
-                await _network.ConnectAsync(ConfigService.DefaultServerUrl);
+                await _network.ConnectAsync(_config.ServerUrl, ConfigService.DefaultServerUrl);
 
             var resp = await _network.SendEmailCodeAsync(
                 new SendEmailCodePayload { Email = _pendingEmail, Purpose = "Register" });
@@ -205,7 +205,7 @@ public partial class LoginViewModel : ObservableObject
         try
         {
             if (!_network.IsConnected)
-                await _network.ConnectAsync(ConfigService.DefaultServerUrl);
+                await _network.ConnectAsync(_config.ServerUrl, ConfigService.DefaultServerUrl);
 
             var resp = await _network.LoginAsync(new LoginPayload { Email = email, Password = password });
             if (resp == null)
@@ -257,7 +257,7 @@ public partial class LoginViewModel : ObservableObject
 
                 // сессия уходит в контекст: App/WindowFactory собирают MainWindow из DI без параметров
                 _sessions.Set(new UserSession(AuthenticatedUserId, AuthenticatedUserName, Token,
-                    ConfigService.DefaultServerUrl, PublicKeyPem, PrivateKeyPem, AuthenticatedUserRole));
+                    _network.ActiveServerUrl, PublicKeyPem, PrivateKeyPem, AuthenticatedUserRole));
 
                 Detach();
                 CloseRequested?.Invoke(this, EventArgs.Empty);
@@ -308,7 +308,7 @@ public partial class LoginViewModel : ObservableObject
         try
         {
             if (!_network.IsConnected)
-                await _network.ConnectAsync(ConfigService.DefaultServerUrl);
+                await _network.ConnectAsync(_config.ServerUrl, ConfigService.DefaultServerUrl);
 
             var resp = await _network.SendEmailCodeAsync(
                 new SendEmailCodePayload { Email = email, Purpose = "Register" });
@@ -366,7 +366,7 @@ public partial class LoginViewModel : ObservableObject
         try
         {
             if (!_network.IsConnected)
-                await _network.ConnectAsync(ConfigService.DefaultServerUrl);
+                await _network.ConnectAsync(_config.ServerUrl, ConfigService.DefaultServerUrl);
 
             if (string.IsNullOrEmpty(PublicKeyPem) || string.IsNullOrEmpty(PrivateKeyPem))
             {
@@ -408,7 +408,7 @@ public partial class LoginViewModel : ObservableObject
                     rememberMe: false, login: _pendingEmail);
 
                 _sessions.Set(new UserSession(AuthenticatedUserId, AuthenticatedUserName, Token,
-                    ConfigService.DefaultServerUrl, PublicKeyPem, PrivateKeyPem, AuthenticatedUserRole));
+                    _network.ActiveServerUrl, PublicKeyPem, PrivateKeyPem, AuthenticatedUserRole));
 
                 Detach();
                 CloseRequested?.Invoke(this, EventArgs.Empty);

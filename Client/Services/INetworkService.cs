@@ -32,7 +32,16 @@ public interface INetworkService
     event Action<MessageDeletedPayload>? OnMessageDeleted;
 
     // ---------- Подключение ----------
-    Task ConnectAsync(string serverUrl);
+    /// <summary>
+    /// Подключение к серверу; при неудаче — автоматический fallback на <paramref name="fallbackUrl"/>
+    /// (если задан и отличается от основного адреса). Провал основного адреса при работающем fallback
+    /// наружу не сообщается — только Warning в лог.
+    /// </summary>
+    Task ConnectAsync(string serverUrl, string? fallbackUrl = null);
+
+    /// <summary>Адрес сервера, к которому реально выполнено последнее подключение (после fallback).</summary>
+    string ActiveServerUrl { get; }
+
     void Disconnect();
     Task DisconnectAsync(bool logout = false);
 
