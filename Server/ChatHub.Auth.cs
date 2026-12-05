@@ -72,6 +72,8 @@ public partial class ChatHub
         }
 
         int userId = auth.Value.id;
+        string username = auth.Value.username;
+        string displayName = auth.Value.displayName;
 
         if (!_users.IsUserActive(userId))
         {
@@ -82,7 +84,7 @@ public partial class ChatHub
 
         // выпуск JWT-сессии: подписанный токен клиенту, строка сессии (jti) — в репозиторий
         string role = _users.GetUserRole(userId);
-        var issued = _tokens.Issue(userId, auth.Value.name, role);
+        var issued = _tokens.Issue(userId, displayName, role);
         _sessions.Create(userId, issued);
 
         _registry.Register(userId, Context.ConnectionId);
@@ -98,7 +100,7 @@ public partial class ChatHub
 
         return new LoginResponsePayload
         {
-            Status = "Ok", UserId = userId, UserName = auth.Value.name,
+            Status = "Ok", UserId = userId, Username = username, DisplayName = displayName,
             Token = issued.Token, Role = role
         };
     }
@@ -109,10 +111,21 @@ public partial class ChatHub
             return new RegisterAccountResponsePayload { Status = "InvalidEmail" };
         if (!Validators.IsValidPassword(p.Password))
             return new RegisterAccountResponsePayload { Status = "WeakPassword" };
-        if (!Validators.IsValidUserName(p.UserName))
-            return new RegisterAccountResponsePayload { Status = "InvalidUserName" };
 
-        _log.Information("Registration request for {MaskedEmail}", PiiMasker.Email(p.Email));
+        string normUsername = Validators.NormalizeUsername(p.Username);
+        if (!Validators.ValidateUsername(normUsername))
+            return new RegisterAccountResponsePayload { Status = "InvalidUsername" };
+
+        string displayName = string.IsNullOrWhiteSpace(p.DisplayName)
+            ? normUsername
+            : p.DisplayName.Trim();
+        if (!Validators.IsValidDisplayName(displayName))
+            return new RegisterAccountResponsePayload { Status = "InvalidDisplayName" };
+
+        if (await _users.IsUsernameTakenAsync(normUsername))
+            return new RegisterAccountResponsePayload { Status = "UsernameTaken" };
+
+        _log.Information("Registration request for {MaskedEmail} username={Username}", PiiMasker.Email(p.Email), normUsername);
 
         var verifyResult = _codes.VerifyAndConsume(p.Email, p.Code);
         if (verifyResult == CodeVerifyResult.Invalid)
@@ -131,23 +144,26 @@ public partial class ChatHub
             return new RegisterAccountResponsePayload { Status = "CodeExpired" };
         }
 
-        int? regId = _users.RegisterUser(p.Email, p.Password, p.UserName, p.PublicKey);
+        int? regId = _users.RegisterUser(p.Email, p.Password, normUsername, displayName, p.PublicKey);
         if (regId == null)
         {
+            if (await _users.IsUsernameTakenAsync(normUsername))
+                return new RegisterAccountResponsePayload { Status = "UsernameTaken" };
+
             _log.Warning("User already exists: {MaskedEmail}", PiiMasker.Email(p.Email));
             return new RegisterAccountResponsePayload { Status = "UserExists" };
         }
 
         int userId = regId.Value;
         string role = _users.GetUserRole(userId);
-        var issued = _tokens.Issue(userId, p.UserName, role);
+        var issued = _tokens.Issue(userId, displayName, role);
         _sessions.Create(userId, issued);
 
         _registry.Register(userId, Context.ConnectionId);
         RememberSessionToken(issued.Token);
 
         _log.ForContext("Audit", true).Information("AUDIT {Action} userId={UserId} success=true", "Register", userId);
-        _log.Information("New user registered userId={UserId}", userId);
+        _log.Information("New user registered userId={UserId} username={Username}", userId, normUsername);
 
         WriteAudit(userId, "Register", userId, "Ok");
 
@@ -155,7 +171,8 @@ public partial class ChatHub
 
         return new RegisterAccountResponsePayload
         {
-            Status = "Ok", AssignedId = userId, Token = issued.Token, Role = role
+            Status = "Ok", AssignedId = userId, Username = normUsername, DisplayName = displayName,
+            Token = issued.Token, Role = role
         };
     }
 
@@ -175,7 +192,9 @@ public partial class ChatHub
 
         _registry.Register(userId.Value, Context.ConnectionId);
         RememberSessionToken(p.Token);
-        string name = _users.GetUserName(userId.Value) ?? $"User {userId.Value}";
+        var user = _users.GetById(userId.Value);
+        string username = user?.Username ?? $"user_{userId.Value}";
+        string displayName = user?.DisplayName ?? $"User {userId.Value}";
 
         _log.Information("Hello: reconnect userId={UserId}", userId.Value);
 
@@ -185,7 +204,8 @@ public partial class ChatHub
 
         return new HelloResponsePayload
         {
-            Status = "Ok", UserId = userId.Value, UserName = name, Role = _users.GetUserRole(userId.Value)
+            Status = "Ok", UserId = userId.Value, Username = username, DisplayName = displayName,
+            Role = user?.Role ?? _users.GetUserRole(userId.Value)
         };
     }
 

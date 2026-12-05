@@ -69,21 +69,25 @@ public partial class ChatHub
         if (p.TargetId != uid && !_users.GetContactIds(uid).Contains(p.TargetId))
             return Task.FromResult<UserProfileDto?>(null);
 
-        string? avatarPath = _users.GetAvatarPath(p.TargetId);
+        var user = _users.GetById(p.TargetId);
+        if (user == null)
+            return Task.FromResult<UserProfileDto?>(null);
+
         string? avatarBase64 = null;
-        if (avatarPath != null && File.Exists(avatarPath))
+        if (user.AvatarPath != null && File.Exists(user.AvatarPath))
         {
-            byte[] bytes = File.ReadAllBytes(avatarPath);
+            byte[] bytes = File.ReadAllBytes(user.AvatarPath);
             avatarBase64 = Convert.ToBase64String(bytes);
         }
 
         return Task.FromResult<UserProfileDto?>(new UserProfileDto
         {
-            UserId = p.TargetId,
-            UserName = _users.GetUserName(p.TargetId) ?? $"User {p.TargetId}",
-            Status = _users.GetUserStatus(p.TargetId),
-            Role = _users.GetUserRole(p.TargetId),
-            IsOnline = _registry.IsOnline(p.TargetId),
+            UserId = user.Id,
+            Username = user.Username,
+            DisplayName = user.DisplayName,
+            Status = user.Status,
+            Role = user.Role,
+            IsOnline = _registry.IsOnline(user.Id),
             AvatarBase64 = avatarBase64
         });
     }
@@ -95,14 +99,15 @@ public partial class ChatHub
     {
         if (UserId is not int userId) return Task.FromResult(new ContactListPayload());
 
-        var contactIds = _users.GetContactIds(userId);
-        var contacts = new List<UserInfo>();
-        foreach (var id in contactIds)
+        var profiles = _users.GetContactProfiles(userId);
+        var contacts = profiles.Select(u => new UserInfo
         {
-            var name = _users.GetUserName(id) ?? $"User {id}";
-            bool isOnline = _registry.IsOnline(id);
-            contacts.Add(new UserInfo { Id = id, Name = name, IsOnline = isOnline });
-        }
+            Id = u.Id,
+            Username = u.Username,
+            DisplayName = u.DisplayName,
+            IsOnline = _registry.IsOnline(u.Id)
+        }).ToList();
+
         _log.Debug("GetContacts userId={UserId} count={Count}", userId, contacts.Count);
         return Task.FromResult(new ContactListPayload { Contacts = contacts });
     }
@@ -122,9 +127,14 @@ public partial class ChatHub
     {
         if (UserId == null || p == null || p.TargetId <= 0)
             return Task.FromResult(new UserInfoResponsePayload { Status = "NotFound" });
-        string? name = _users.GetUserName(p.TargetId);
+        var user = _users.GetById(p.TargetId);
         return Task.FromResult(new UserInfoResponsePayload
-        { Status = name != null ? "Ok" : "NotFound", UserId = p.TargetId, UserName = name ?? "" });
+        {
+            Status = user != null ? "Ok" : "NotFound",
+            UserId = p.TargetId,
+            Username = user?.Username ?? "",
+            DisplayName = user?.DisplayName ?? ""
+        });
     }
 
     /// <summary>
@@ -147,23 +157,67 @@ public partial class ChatHub
     public async Task<AddContactResponsePayload> AddContact(AddContactPayload? p)
     {
         int? userId = UserId;
-        if (userId == null || p == null || p.ContactId <= 0)
-            return new AddContactResponsePayload { Status = "NotFound", ContactId = p?.ContactId ?? 0 };
+        if (userId == null || p == null)
+            return new AddContactResponsePayload { Status = "NotFound" };
 
-        if (!_users.UserExists(p.ContactId))
+        string normUsername = Validators.NormalizeUsername(p.Username);
+        if (!Validators.ValidateUsername(normUsername))
         {
-            _log.Warning("AddContact: contactId={ContactId} not found (userId={UserId})", p.ContactId, userId.Value);
-            return new AddContactResponsePayload { Status = "NotFound", ContactId = p.ContactId };
+            _log.Warning("AddContact: invalid username={Username} (userId={UserId})", p.Username, userId.Value);
+            return new AddContactResponsePayload { Status = "InvalidUsername" };
         }
-        _users.AddContact(userId.Value, p.ContactId);
 
-        _log.ForContext("Audit", true).Information("AUDIT {Action} userId={UserId} contactId={ContactId}",
-            "AddContact", userId.Value, p.ContactId);
+        var target = await _users.GetByUsernameAsync(normUsername);
+        if (target == null)
+        {
+            _log.Warning("AddContact: username={Username} not found (userId={UserId})", normUsername, userId.Value);
+            return new AddContactResponsePayload { Status = "NotFound" };
+        }
 
-        if (_registry.IsOnline(p.ContactId))
-            await Respond("UserOnline", new OnlineStatusPayload { UserId = p.ContactId });
+        if (target.Id == userId.Value)
+            return new AddContactResponsePayload
+            {
+                Status = "CannotAddSelf",
+                ContactId = target.Id,
+                Username = target.Username,
+                DisplayName = target.DisplayName
+            };
 
-        return new AddContactResponsePayload { Status = "Ok", ContactId = p.ContactId };
+        _users.AddContact(userId.Value, target.Id);
+
+        _log.ForContext("Audit", true).Information("AUDIT {Action} userId={UserId} contactId={ContactId} username={Username}",
+            "AddContact", userId.Value, target.Id, target.Username);
+
+        bool isOnline = _registry.IsOnline(target.Id);
+        if (isOnline)
+            await Respond("UserOnline", new OnlineStatusPayload { UserId = target.Id });
+
+        return new AddContactResponsePayload
+        {
+            Status = "Ok",
+            ContactId = target.Id,
+            Username = target.Username,
+            DisplayName = target.DisplayName,
+            PublicKey = target.PublicKey,
+            IsOnline = isOnline
+        };
+    }
+
+    public Task<SimpleStatusPayload> RemoveContact(RemoveContactPayload? p)
+    {
+        if (UserId is not int uid) return Task.FromResult(new SimpleStatusPayload { Status = "Forbidden" });
+        if (p == null || p.ContactId <= 0) return Task.FromResult(new SimpleStatusPayload { Status = "NotFound" });
+
+        _users.RemoveContact(uid, p.ContactId);
+        if (p.DeleteHistory)
+            _messages.DeleteDirectConversation(uid, p.ContactId);
+
+        WriteAudit(uid, p.DeleteHistory ? "RemoveContactAndDeleteHistory" : "RemoveContact", p.ContactId, "Ok");
+        _log.ForContext("Audit", true).Information(
+            "AUDIT {Action} userId={UserId} contactId={ContactId} deleteHistory={DeleteHistory}",
+            "RemoveContact", uid, p.ContactId, p.DeleteHistory);
+
+        return Task.FromResult(new SimpleStatusPayload { Status = "Ok" });
     }
 
     public async Task UpdateProfile(UpdateProfilePayload? p)
@@ -171,19 +225,26 @@ public partial class ChatHub
         int? userId = UserId;
         if (userId == null || p == null) return;
 
-        if (!Validators.IsValidUserName(p.UserName))
+        string trimmed = p.DisplayName?.Trim() ?? "";
+        if (!Validators.IsValidDisplayName(trimmed))
         {
-            _log.Warning("Profile update rejected: invalid userName userId={UserId}", userId.Value);
-            await Respond("Error", new SimpleStatusPayload { Status = "InvalidUserName" });
+            _log.Warning("Profile update rejected: invalid displayName userId={UserId}", userId.Value);
+            await Respond("Error", new SimpleStatusPayload { Status = "InvalidDisplayName" });
             return;
         }
 
-        _users.UpdateUserName(userId.Value, p.UserName);
+        _users.UpdateDisplayName(userId.Value, trimmed);
+        string username = _users.GetUsername(userId.Value) ?? "";
 
-        _log.ForContext("Audit", true).Information("AUDIT {Action} userId={UserId} newName={NewName}",
-            "ProfileUpdate", userId.Value, p.UserName);
+        _log.ForContext("Audit", true).Information("AUDIT {Action} userId={UserId} newDisplayName={NewName}",
+            "ProfileUpdate", userId.Value, trimmed);
 
-        var notification = new UserProfileUpdatedPayload { UserId = userId.Value, UserName = p.UserName };
+        var notification = new UserProfileUpdatedPayload
+        {
+            UserId = userId.Value,
+            Username = username,
+            DisplayName = trimmed
+        };
         var contactConns = _users.GetContactIds(userId.Value).SelectMany(id => _registry.GetConnections(id)).ToList();
         if (contactConns.Count > 0)
             await Clients.Clients(contactConns).SendAsync("UserProfileUpdated", notification);
