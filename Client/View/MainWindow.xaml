@@ -328,7 +328,7 @@
                     </Grid>
                 </Border>
 
-                <Border Background="{DynamicResource ChatAreaBackground}" CornerRadius="8" Padding="8">
+                <Border Grid.Row="1" Background="{DynamicResource ChatAreaBackground}" CornerRadius="8" Padding="8">
                     <Grid>
                         <ListBox x:Name="MessagesListBox"
                                  Background="Transparent" Foreground="{DynamicResource ForegroundColor}"
