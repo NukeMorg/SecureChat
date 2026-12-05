@@ -44,6 +44,7 @@ public partial class LoginWindow : Window
             if (e.PropertyName == nameof(LoginViewModel.IsCodeStep) && _vm.IsCodeStep)
             {
                 RegEmailBox.Clear();
+                RegUsernameBox.Clear();
                 RegNameBox.Clear();
                 RegPasswordBox.Clear();
                 CodeBox.Clear();

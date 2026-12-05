@@ -65,7 +65,9 @@
   <data name="MiWord" xml:space="preserve"><value>Текущий чат в Word...</value></data>
   <data name="MiAbout" xml:space="preserve"><value>О программе</value></data>
   <data name="MiUserGuide" xml:space="preserve"><value>Руководство пользователя</value></data>
-  <data name="SearchContactHint" xml:space="preserve"><value>Поиск по имени или ID + Enter...</value></data>
+  <data name="SearchContactHint" xml:space="preserve"><value>Поиск или @username + Enter...</value></data>
+  <data name="CmLeaveChat" xml:space="preserve"><value>Выйти</value></data>
+  <data name="CmLeaveAndDeleteChat" xml:space="preserve"><value>Выйти и удалить</value></data>
   <data name="SendTooltip" xml:space="preserve"><value>Отправить (Ctrl+Enter)</value></data>
   <data name="SelectRecipient" xml:space="preserve"><value>Выберите получателя</value></data>
   <data name="SelectChannel" xml:space="preserve"><value>Выберите канал</value></data>
@@ -87,7 +89,7 @@
   <data name="TypeGroupRadio" xml:space="preserve"><value>Группа — пишут все участники</value></data>
   <data name="TypeChannelRadio" xml:space="preserve"><value>Канал — публикуют владелец и админы</value></data>
   <data name="TypeChannelHint" xml:space="preserve"><value>В канале остальные участники только читают; владелец может назначать админов.</value></data>
-  <data name="ParticipantsLabel" xml:space="preserve"><value>Участники (выберите из списка или найдите по имени/ID):</value></data>
+  <data name="ParticipantsLabel" xml:space="preserve"><value>Участники (выберите из списка или найдите по имени/@username):</value></data>
   <data name="BtnCreate" xml:space="preserve"><value>Создать</value></data>
   <data name="BtnCancel" xml:space="preserve"><value>Отмена</value></data>
 </root>

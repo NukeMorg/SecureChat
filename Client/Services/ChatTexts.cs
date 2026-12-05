@@ -13,7 +13,8 @@ public static class ChatTexts
     public static string MapErrorText(string errorCode) => errorCode switch
     {
         "MessageRejected" => "Сообщение отклонено сервером: проверьте размер и формат.",
-        "InvalidUserName" => "Некорректное имя пользователя (1–100 символов).",
+        "InvalidDisplayName" or "InvalidUserName" => "Некорректное отображаемое имя (1–100 символов).",
+        "InvalidUsername" => "Некорректный Username (3–32 символа: латиница a-z, цифры 0-9, _).",
         "UnknownClient" => "Сессия недействительна. Выполните вход заново.",
         _ => $"Ошибка: {errorCode}"
     };
@@ -41,6 +42,7 @@ public static class ChatTexts
         "Forbidden" => "Недостаточно прав (доступно владельцу и админам канала).",
         "NotFound" => "Канал или пользователь не найден.",
         "InvalidName" => "Название: 1–100 символов, без управляющих символов.",
+        "InvalidUsername" => "Некорректный Username (3–32 символа: a-z, 0-9, _, не только цифры).",
         "InvalidType" => "Недопустимый тип чата (Группа или Канал).",
         "InvalidRole" => "Недопустимая роль участника.",
         "NameExists" => "Канал с таким названием уже существует.",

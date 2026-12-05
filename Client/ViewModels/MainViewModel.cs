@@ -62,6 +62,7 @@ public partial class MainViewModel : ObservableObject
     // ----- Сессия (заполняется из ISessionContext при входе) -----
     private readonly UserSession _session;
     private readonly int _clientId;
+    private readonly string _username;
     private string _userName;
     private readonly string _token;
     private readonly string _serverAddress;
@@ -132,7 +133,8 @@ public partial class MainViewModel : ObservableObject
     {
         _session = session;
         _clientId = session.UserId;
-        _userName = session.UserName;
+        _username = session.Username;
+        _userName = session.DisplayName;
         _token = session.Token;
         _serverAddress = session.ServerUrl;
         _publicKeyPem = session.PublicKeyPem;
@@ -269,6 +271,11 @@ public partial class MainViewModel : ObservableObject
         Sub(() => _network.OnChannelMemberRoleChanged += onRoleChanged,
             () => _network.OnChannelMemberRoleChanged -= onRoleChanged);
 
+        Action<ChannelDeletedPayload> onChannelDeleted =
+            p => RunOnUi(() => RemoveChannelLocally(p.ChannelId));
+        Sub(() => _network.OnChannelDeleted += onChannelDeleted,
+            () => _network.OnChannelDeleted -= onChannelDeleted);
+
         Action<int> onUserOnline = userId =>
         {
             RunOnUi(() =>
@@ -298,18 +305,23 @@ public partial class MainViewModel : ObservableObject
 
     // ---------- Заголовок, статус подключения, роли ----------
 
+    private string FormatUserHeader() =>
+        string.IsNullOrWhiteSpace(_username) ? _userName : $"{_userName} (@{_username})";
+
     private void UpdateTitleAndStatus()
     {
-        Title = $"SecureChat Enterprise - {_userName} (ID: {_clientId})";
-        HeaderUserText = $"{_userName} (ID: {_clientId})";
+        string label = FormatUserHeader();
+        Title = $"SecureChat Enterprise - {label}";
+        HeaderUserText = label;
         ConnectionBrush = _network.IsConnected ? new SolidColorBrush(Colors.LimeGreen) : new SolidColorBrush(Colors.Gray);
         IsAdminVisible = _role == "Admin";
     }
 
     private void UpdateConnectionStatus(bool connected)
     {
+        string label = FormatUserHeader();
         ConnectionBrush = connected ? new SolidColorBrush(Colors.LimeGreen) : new SolidColorBrush(Colors.Gray);
-        HeaderUserText = connected ? $"{_userName} (ID: {_clientId})" : $"{_userName} (ID: {_clientId}) (отключено)";
+        HeaderUserText = connected ? label : $"{label} (отключено)";
     }
 
     // ---------- Тема и имя пользователя ----------
@@ -325,15 +337,146 @@ public partial class MainViewModel : ObservableObject
     [RelayCommand]
     private async Task ChangeNameAsync()
     {
-        string? newName = _dialogs.Prompt("Имя пользователя", _userName);
-        if (!string.IsNullOrWhiteSpace(newName) && newName != _userName)
+        string? newName = _dialogs.Prompt("Отображаемое имя", _userName);
+        if (newName == null) return;
+        string trimmed = newName.Trim();
+        if (!Validators.IsValidDisplayName(trimmed))
         {
-            _userName = newName.Trim();
-            _session.UserName = _userName; // сессия и ViewModel — согласованно
+            _dialogs.ShowError("Отображаемое имя должно содержать от 1 до 100 символов без управляющих символов.", "Ошибка");
+            return;
+        }
+        if (trimmed != _userName)
+        {
+            _userName = trimmed;
+            _session.DisplayName = _userName; // сессия и ViewModel — согласованно
             UpdateTitleAndStatus();
-            await _network.UpdateProfileAsync(new UpdateProfilePayload { UserName = _userName });
+            await _network.UpdateProfileAsync(new UpdateProfilePayload { DisplayName = _userName });
             Log.ForContext("Audit", true).Information("AUDIT {Action} userId={UserId} newName={NewName}",
                 "ProfileUpdate", _clientId, _userName);
+        }
+    }
+
+    // ---------- Выход и удаление чата / канала / группы (ПКМ по списку) ----------
+
+    [RelayCommand]
+    private async Task ExitChatAsync()
+    {
+        if (SelectedChat is ContactItem contact)
+        {
+            if (!_dialogs.Confirm($"Выйти из чата с {contact.Name} ({contact.UsernameTag})?\nКонтакт будет убран из списка.", "Выйти"))
+                return;
+
+            var resp = await _network.RemoveContactAsync(new RemoveContactPayload { ContactId = contact.Id, DeleteHistory = false });
+            if (resp?.Status != "Ok")
+            {
+                _dialogs.ShowError($"Не удалось выйти из чата: {ChatTexts.MapAdminError(resp?.Status)}", "Ошибка");
+                return;
+            }
+            RemoveContactLocally(contact.Id, clearMessages: false);
+            return;
+        }
+
+        if (SelectedChat is ChannelItem channel)
+        {
+            string kind = channel.IsBroadcast ? "канала" : "группы";
+            if (!_dialogs.Confirm($"Выйти из {kind} «{channel.Name}»?", "Выйти"))
+                return;
+
+            var resp = await _network.ExitChannelAsync(new JoinChannelPayload { ChannelId = channel.Id });
+            if (resp?.Status == "CannotRemoveOwner")
+            {
+                _dialogs.ShowWarning("Владелец не может выйти без удаления. Используйте пункт «Выйти и удалить».", "Выйти");
+                return;
+            }
+            if (resp?.Status != "Ok")
+            {
+                _dialogs.ShowError($"Не удалось выйти: {ChatTexts.MapChannelError(resp?.Status)}", "Ошибка");
+                return;
+            }
+            RemoveChannelLocally(channel.Id);
+        }
+    }
+
+    [RelayCommand]
+    private async Task ExitAndDeleteChatAsync()
+    {
+        if (SelectedChat is ContactItem contact)
+        {
+            if (!_dialogs.ConfirmWarning(
+                $"Выйти из чата с {contact.Name} ({contact.UsernameTag}) и удалить переписку?\nИстория сообщений будет удалена безвозвратно.",
+                "Выйти и удалить"))
+                return;
+
+            var resp = await _network.RemoveContactAsync(new RemoveContactPayload { ContactId = contact.Id, DeleteHistory = true });
+            if (resp?.Status != "Ok")
+            {
+                _dialogs.ShowError($"Не удалось удалить чат: {ChatTexts.MapAdminError(resp?.Status)}", "Ошибка");
+                return;
+            }
+            RemoveContactLocally(contact.Id, clearMessages: true);
+            return;
+        }
+
+        if (SelectedChat is ChannelItem channel)
+        {
+            string kind = channel.IsBroadcast ? "канал" : "группу";
+            bool canDeleteForAll = channel.IsOwner || _role == "Admin";
+            string prompt = canDeleteForAll
+                ? $"Выйти и полностью удалить {kind} «{channel.Name}» для всех участников?"
+                : $"Выйти из {(channel.IsBroadcast ? "канала" : "группы")} «{channel.Name}» и удалить локальную историю?";
+
+            if (!_dialogs.ConfirmWarning(prompt, "Выйти и удалить"))
+                return;
+
+            var resp = canDeleteForAll
+                ? await _network.DeleteChannelAsync(new JoinChannelPayload { ChannelId = channel.Id })
+                : await _network.ExitChannelAsync(new JoinChannelPayload { ChannelId = channel.Id });
+
+            if (resp?.Status != "Ok")
+            {
+                _dialogs.ShowError($"Не удалось выполнить операцию: {ChatTexts.MapChannelError(resp?.Status)}", "Ошибка");
+                return;
+            }
+            RemoveChannelLocally(channel.Id);
+        }
+    }
+
+    private void RemoveContactLocally(int contactId, bool clearMessages)
+    {
+        var contact = _contacts.FirstOrDefault(c => c.Id == contactId);
+        if (contact != null) _contacts.Remove(contact);
+        if (clearMessages)
+        {
+            _allDialogs.Remove(contactId);
+            _directHasMore.Remove(contactId);
+            _oldestDirectTimestamp.Remove(contactId);
+        }
+        if (_currentContactId == contactId)
+        {
+            _currentContactId = -1;
+            CurrentMessages = null;
+            SelectedChat = null;
+            IsLoadMoreVisible = false;
+            UpdateChannelPermissions();
+        }
+    }
+
+    private void RemoveChannelLocally(string channelId)
+    {
+        var channel = _channels.FirstOrDefault(c => c.Id == channelId);
+        bool wasSelected = SelectedChat is ChannelItem selected && selected.Id == channelId;
+        if (channel != null) _channels.Remove(channel);
+        _allChannelMessages.Remove(channelId);
+        _channelMemberNames.Remove(channelId);
+        _loadedChannelIds.Remove(channelId);
+        _channelHasMore.Remove(channelId);
+        _oldestChannelTimestamp.Remove(channelId);
+        if (wasSelected)
+        {
+            SelectedChat = null;
+            CurrentMessages = null;
+            IsLoadMoreVisible = false;
+            UpdateChannelPermissions();
         }
     }
 }

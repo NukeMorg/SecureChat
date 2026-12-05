@@ -28,6 +28,7 @@ public partial class LoginViewModel : ObservableObject
 
     // ----- Результат аутентификации (наружу для App/MainWindow) -----
     public int AuthenticatedUserId { get; private set; }
+    public string AuthenticatedUsername { get; private set; } = "";
     public string AuthenticatedUserName { get; private set; } = "User";
     public string AuthenticatedUserRole { get; private set; } = "Employee";
     public string Token { get; private set; } = "";
@@ -38,6 +39,7 @@ public partial class LoginViewModel : ObservableObject
     [ObservableProperty] private string _loginEmail = "";
     [ObservableProperty] private string _loginPassword = "";
     [ObservableProperty] private string _regEmail = "";
+    [ObservableProperty] private string _regUsername = "";
     [ObservableProperty] private string _regName = "";
     [ObservableProperty] private string _regPassword = "";
     [ObservableProperty] private string _code = "";
@@ -62,6 +64,8 @@ public partial class LoginViewModel : ObservableObject
     [ObservableProperty] private string _loginEmailError = "";
     [ObservableProperty] private string _loginPasswordError = "";
     [ObservableProperty] private string _regEmailError = "";
+    [ObservableProperty] private string _regUsernameError = "";
+    [ObservableProperty] private string _regDisplayNameError = "";
     [ObservableProperty] private string _regPasswordError = "";
 
     // ----- Индикатор надёжности пароля -----
@@ -81,6 +85,7 @@ public partial class LoginViewModel : ObservableObject
     public event EventHandler? CloseRequested;
 
     private string _pendingEmail = "";
+    private string _pendingUsername = "";
     private string _pendingName = "";
     private string _pendingPassword = "";
 
@@ -219,7 +224,8 @@ public partial class LoginViewModel : ObservableObject
             if (resp.Status == "Ok")
             {
                 AuthenticatedUserId = resp.UserId;
-                AuthenticatedUserName = resp.UserName;
+                AuthenticatedUsername = resp.Username;
+                AuthenticatedUserName = string.IsNullOrWhiteSpace(resp.DisplayName) ? resp.Username : resp.DisplayName;
                 AuthenticatedUserRole = string.IsNullOrEmpty(resp.Role) ? "Employee" : resp.Role;
                 Token = resp.Token;
 
@@ -251,12 +257,12 @@ public partial class LoginViewModel : ObservableObject
                 Log.ForContext("Audit", true).Information("AUDIT {Action} userId={UserId} success=true", "Login", resp.UserId);
 
                 _config.SaveSession(
-                    new AutoLoginSession(AuthenticatedUserId, AuthenticatedUserName, Token,
+                    new AutoLoginSession(AuthenticatedUserId, AuthenticatedUsername, AuthenticatedUserName, Token,
                         PublicKeyPem, PrivateKeyPem, AuthenticatedUserRole),
                     rememberMe: RememberMe, login: email);
 
                 // сессия уходит в контекст: App/WindowFactory собирают MainWindow из DI без параметров
-                _sessions.Set(new UserSession(AuthenticatedUserId, AuthenticatedUserName, Token,
+                _sessions.Set(new UserSession(AuthenticatedUserId, AuthenticatedUsername, AuthenticatedUserName, Token,
                     _network.ActiveServerUrl, PublicKeyPem, PrivateKeyPem, AuthenticatedUserRole));
 
                 Detach();
@@ -292,11 +298,21 @@ public partial class LoginViewModel : ObservableObject
         ClearAllFieldErrors();
 
         string email = RegEmail.Trim();
-        string name = RegName.Trim();
+        string username = Validators.NormalizeUsername(RegUsername);
+        string displayName = RegName.Trim();
         string password = RegPassword;
 
         var emailErr = ValidateEmail(email);
         if (emailErr != null) { RegEmailError = emailErr; return; }
+
+        var usernameErr = ValidateUsernameInput(username);
+        if (usernameErr != null) { RegUsernameError = usernameErr; return; }
+
+        if (!string.IsNullOrEmpty(displayName) && !Validators.IsValidDisplayName(displayName))
+        {
+            RegDisplayNameError = "Отображаемое имя: 1–100 символов, без управляющих символов.";
+            return;
+        }
 
         var pwdErr = ValidatePassword(password);
         if (pwdErr != null) { RegPasswordError = pwdErr; return; }
@@ -329,7 +345,8 @@ public partial class LoginViewModel : ObservableObject
             }
 
             _pendingEmail = email;
-            _pendingName = string.IsNullOrWhiteSpace(name) ? email : name;
+            _pendingUsername = username;
+            _pendingName = string.IsNullOrWhiteSpace(displayName) ? username : displayName;
             _pendingPassword = password;
 
             IsCodeStep = true;
@@ -380,7 +397,8 @@ public partial class LoginViewModel : ObservableObject
                 Email = _pendingEmail,
                 Code = code,
                 Password = _pendingPassword,
-                UserName = _pendingName,
+                Username = _pendingUsername,
+                DisplayName = _pendingName,
                 PublicKey = PublicKeyPem
             });
 
@@ -395,19 +413,20 @@ public partial class LoginViewModel : ObservableObject
             if (resp.Status == "Ok")
             {
                 AuthenticatedUserId = resp.AssignedId;
-                AuthenticatedUserName = _pendingName;
+                AuthenticatedUsername = string.IsNullOrWhiteSpace(resp.Username) ? _pendingUsername : resp.Username;
+                AuthenticatedUserName = string.IsNullOrWhiteSpace(resp.DisplayName) ? _pendingName : resp.DisplayName;
                 AuthenticatedUserRole = string.IsNullOrEmpty(resp.Role) ? "Employee" : resp.Role;
                 Token = resp.Token;
 
-                Log.Information("Registration successful userId={UserId}", resp.AssignedId);
+                Log.Information("Registration successful userId={UserId} username={Username}", resp.AssignedId, AuthenticatedUsername);
                 Log.ForContext("Audit", true).Information("AUDIT {Action} userId={UserId} success=true", "Register", resp.AssignedId);
 
                 _config.SaveSession(
-                    new AutoLoginSession(AuthenticatedUserId, AuthenticatedUserName, Token,
+                    new AutoLoginSession(AuthenticatedUserId, AuthenticatedUsername, AuthenticatedUserName, Token,
                         PublicKeyPem, PrivateKeyPem, AuthenticatedUserRole),
                     rememberMe: false, login: _pendingEmail);
 
-                _sessions.Set(new UserSession(AuthenticatedUserId, AuthenticatedUserName, Token,
+                _sessions.Set(new UserSession(AuthenticatedUserId, AuthenticatedUsername, AuthenticatedUserName, Token,
                     _network.ActiveServerUrl, PublicKeyPem, PrivateKeyPem, AuthenticatedUserRole));
 
                 Detach();
@@ -423,9 +442,11 @@ public partial class LoginViewModel : ObservableObject
                     "CodeLocked" => "Слишком много неверных попыток. Запросите новый код через 10 минут.",
                     "CodeExpired" => "Срок действия кода истёк. Запросите новый.",
                     "UserExists" => "Пользователь с такой почтой уже существует.",
+                    "UsernameTaken" => "Этот Username уже занят. Выберите другой.",
                     "InvalidEmail" => "Неверный формат почты. Пример: example@gmail.com",
                     "WeakPassword" => "Пароль: минимум 8 символов, хотя бы одна буква и одна цифра.",
-                    "InvalidUserName" => "Некорректное имя пользователя.",
+                    "InvalidUsername" => "Некорректный Username: 3–32 символа (a-z, 0-9, _), не только цифры.",
+                    "InvalidDisplayName" => "Некорректное отображаемое имя.",
                     _ => $"Ошибка регистрации: {resp.Status}"
                 });
             }
@@ -451,6 +472,14 @@ public partial class LoginViewModel : ObservableObject
     {
         if (string.IsNullOrWhiteSpace(email)) return "Введите email. Пример: example@gmail.com";
         if (!IsValidEmail(email)) return "Неверный формат почты. Пример: example@gmail.com";
+        return null;
+    }
+
+    private static string? ValidateUsernameInput(string normalizedUsername)
+    {
+        if (string.IsNullOrEmpty(normalizedUsername)) return "Введите Username.";
+        if (!Validators.ValidateUsername(normalizedUsername))
+            return "Username: 3–32 символа (латиница a-z, цифры 0-9, _), не может состоять только из цифр.";
         return null;
     }
 
@@ -506,6 +535,8 @@ public partial class LoginViewModel : ObservableObject
         LoginEmailError = "";
         LoginPasswordError = "";
         RegEmailError = "";
+        RegUsernameError = "";
+        RegDisplayNameError = "";
         RegPasswordError = "";
     }
 }

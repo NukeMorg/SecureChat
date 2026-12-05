@@ -70,7 +70,7 @@ public partial class App : Application
             var session = config.TryAutoLoginBlocking(saved, timeoutMs: 5000);
             if (session != null)
             {
-                sessions.Set(new UserSession(session.UserId, session.UserName, session.Token,
+                sessions.Set(new UserSession(session.UserId, session.Username, session.DisplayName, session.Token,
                     network.ActiveServerUrl, session.PublicKey, session.PrivateKey, session.Role));
                 ShowMainWindow();
                 return;
