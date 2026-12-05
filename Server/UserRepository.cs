@@ -1,22 +1,41 @@
 using Microsoft.Data.Sqlite;
 using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
+using SecureChat.Core;
 using SecureChat.Security;
 using Serilog;
 using ILogger = Serilog.ILogger;
 
 namespace SecureChat.Server;
 
+/// <summary>Проекция записи пользователя из таблицы Clients.</summary>
+public sealed record UserRecord(
+    int Id,
+    string Username,
+    string DisplayName,
+    string PublicKey,
+    string Status,
+    string Role,
+    bool IsActive,
+    string? AvatarPath);
+
 /// <summary>
 /// Учётные записи, профили, публичные ключи и контакты. SQL таблицы Clients/Contacts.
 /// </summary>
 public interface IUserRepository
 {
-    /// <summary>Создаёт пользователя; null — почта занята (в т.ч. гонка параллельных регистраций).</summary>
-    int? RegisterUser(string email, string password, string userName, string publicKey);
+    /// <summary>Создаёт пользователя; null — почта или username заняты (в т.ч. гонка параллельных регистраций).</summary>
+    int? RegisterUser(string email, string password, string username, string? displayName, string publicKey);
 
     /// <summary>Проверка пароля (с миграцией легаси-хэша на BCrypt); null — неверные учётные данные.</summary>
-    (int id, string name)? Authenticate(string email, string password);
+    (int id, string username, string displayName)? Authenticate(string email, string password);
+
+    Task<UserRecord?> GetByUsernameAsync(string username);
+    Task<bool> IsUsernameTakenAsync(string username);
+    Task<List<UserRecord>> SearchByUsernameAsync(string query, int limit = 20);
+    UserRecord? GetById(int id);
+    List<UserRecord> GetContactProfiles(int userId);
 
     string GetUserRole(int userId);
     void SetUserRole(int userId, string role);
@@ -37,11 +56,14 @@ public interface IUserRepository
     string? GetPublicKey(int id);
     /// <summary>Публикация/обновление публичного RSA-ключа (вход с нового устройства).</summary>
     void UpdatePublicKey(int userId, string publicKey);
-    void UpdateUserName(int id, string userName);
-    string? GetUserName(int id);
+    void UpdateDisplayName(int id, string displayName);
+    string? GetDisplayName(int id);
+    string? GetUsername(int id);
 
     /// <summary>Симметричная контактная пара, атомарно (одна транзакция).</summary>
     void AddContact(int userId, int contactId);
+    /// <summary>Удаление контакта из списка текущего пользователя.</summary>
+    void RemoveContact(int userId, int contactId);
     List<int> GetContactIds(int userId);
 }
 
@@ -69,65 +91,169 @@ public sealed class UserRepository : IUserRepository
         Log.Debug("Password hash upgraded to BCrypt for userId={UserId}", userId);
     }
 
-    public int? RegisterUser(string email, string password, string userName, string publicKey)
+    public int? RegisterUser(string email, string password, string username, string? displayName, string publicKey)
     {
         string normEmail = email.Trim().ToLowerInvariant();
+        string normUsername = Validators.NormalizeUsername(username);
+        if (string.IsNullOrEmpty(normUsername)) return null;
+
+        string finalDisplayName = string.IsNullOrWhiteSpace(displayName)
+            ? normUsername
+            : displayName.Trim();
+
         using var conn = _factory.OpenConnection();
 
         var checkCmd = conn.CreateCommand();
-        checkCmd.CommandText = "SELECT COUNT(*) FROM Clients WHERE LOWER(Email) = @email";
+        checkCmd.CommandText = @"
+            SELECT COUNT(*) FROM Clients
+            WHERE LOWER(Email) = @email OR Username = @username COLLATE NOCASE";
         checkCmd.Parameters.AddWithValue("@email", normEmail);
+        checkCmd.Parameters.AddWithValue("@username", normUsername);
         if ((long)checkCmd.ExecuteScalar()! > 0) return null;
 
         var (hash, salt) = HashPassword(password);
         var insertCmd = conn.CreateCommand();
         insertCmd.CommandText = @"
-            INSERT INTO Clients (Email, PasswordHash, Salt, UserName, PublicKey)
-            VALUES (@email, @hash, @salt, @name, @key);
+            INSERT INTO Clients (Email, PasswordHash, Salt, Username, DisplayName, PublicKey)
+            VALUES (@email, @hash, @salt, @username, @displayName, @key);
             SELECT last_insert_rowid();";
         insertCmd.Parameters.AddWithValue("@email", normEmail);
         insertCmd.Parameters.AddWithValue("@hash", hash);
         insertCmd.Parameters.AddWithValue("@salt", salt);
-        insertCmd.Parameters.AddWithValue("@name", string.IsNullOrWhiteSpace(userName) ? normEmail : userName);
+        insertCmd.Parameters.AddWithValue("@username", normUsername);
+        insertCmd.Parameters.AddWithValue("@displayName", finalDisplayName);
         insertCmd.Parameters.AddWithValue("@key", publicKey);
 
         try
         {
             int id = Convert.ToInt32(insertCmd.ExecuteScalar());
-            Log.Debug("RegisterUser created userId={UserId}", id);
+            Log.Debug("RegisterUser created userId={UserId} username={Username}", id, normUsername);
             return id;
         }
         catch (SqliteException)
         {
-            // гонка двух параллельных регистраций: pre-check прошёл, UNIQUE(Email) поймал вторую
+            // гонка двух параллельных регистраций: pre-check прошёл, UNIQUE(Email/Username) поймал вторую
             return null;
         }
     }
 
-    public (int id, string name)? Authenticate(string email, string password)
+    public (int id, string username, string displayName)? Authenticate(string email, string password)
     {
         string normEmail = email.Trim().ToLowerInvariant();
         using var conn = _factory.OpenConnection();
         var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT Id, UserName, PasswordHash, Salt FROM Clients WHERE LOWER(Email) = @email";
+        cmd.CommandText = "SELECT Id, Username, DisplayName, PasswordHash, Salt FROM Clients WHERE LOWER(Email) = @email";
         cmd.Parameters.AddWithValue("@email", normEmail);
         using var reader = cmd.ExecuteReader();
         if (reader.Read())
         {
             int id = reader.GetInt32(0);
-            string name = reader.GetString(1);
-            string hash = reader.GetString(2);
-            string salt = reader.IsDBNull(3) ? "" : reader.GetString(3);
+            string username = reader.GetString(1);
+            string displayName = reader.GetString(2);
+            string hash = reader.GetString(3);
+            string salt = reader.IsDBNull(4) ? "" : reader.GetString(4);
             if (PasswordHasher.VerifyAny(password, hash, salt, out string? upgradeHash))
             {
                 reader.Close();
                 if (upgradeHash != null) UpgradePasswordHash(id, upgradeHash);
                 Log.Debug("Authenticate successful for userId={UserId}", id);
-                return (id, name);
+                return (id, username, displayName);
             }
         }
         return null;
     }
+
+    public async Task<UserRecord?> GetByUsernameAsync(string username)
+    {
+        string norm = Validators.NormalizeUsername(username);
+        if (string.IsNullOrEmpty(norm)) return null;
+
+        await using var conn = _factory.OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = @"
+            SELECT Id, Username, DisplayName, PublicKey, Status, Role, IsActive, AvatarPath
+            FROM Clients
+            WHERE Username = @username COLLATE NOCASE AND Id <> 0";
+        cmd.Parameters.AddWithValue("@username", norm);
+        await using var reader = await cmd.ExecuteReaderAsync();
+        return await reader.ReadAsync() ? ReadUserRecord(reader) : null;
+    }
+
+    public async Task<bool> IsUsernameTakenAsync(string username)
+    {
+        string norm = Validators.NormalizeUsername(username);
+        if (string.IsNullOrEmpty(norm)) return false;
+
+        await using var conn = _factory.OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT COUNT(*) FROM Clients WHERE Username = @username COLLATE NOCASE";
+        cmd.Parameters.AddWithValue("@username", norm);
+        return Convert.ToInt64(await cmd.ExecuteScalarAsync()) > 0;
+    }
+
+    public async Task<List<UserRecord>> SearchByUsernameAsync(string query, int limit = 20)
+    {
+        string norm = Validators.NormalizeUsername(query);
+        var list = new List<UserRecord>();
+        if (string.IsNullOrEmpty(norm) || limit <= 0) return list;
+
+        string escaped = norm.Replace(@"\", @"\\").Replace("%", @"\%").Replace("_", @"\_");
+        await using var conn = _factory.OpenConnection();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = @"
+            SELECT Id, Username, DisplayName, PublicKey, Status, Role, IsActive, AvatarPath
+            FROM Clients
+            WHERE Id <> 0 AND IsActive = 1 AND Username LIKE @pattern ESCAPE '\' COLLATE NOCASE
+            ORDER BY Username
+            LIMIT @limit";
+        cmd.Parameters.AddWithValue("@pattern", $"{escaped}%");
+        cmd.Parameters.AddWithValue("@limit", limit);
+        await using var reader = await cmd.ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+            list.Add(ReadUserRecord(reader));
+        return list;
+    }
+
+    public UserRecord? GetById(int id)
+    {
+        using var conn = _factory.OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = @"
+            SELECT Id, Username, DisplayName, PublicKey, Status, Role, IsActive, AvatarPath
+            FROM Clients
+            WHERE Id = @id";
+        cmd.Parameters.AddWithValue("@id", id);
+        using var reader = cmd.ExecuteReader();
+        return reader.Read() ? ReadUserRecord(reader) : null;
+    }
+
+    public List<UserRecord> GetContactProfiles(int userId)
+    {
+        var list = new List<UserRecord>();
+        using var conn = _factory.OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = @"
+            SELECT cl.Id, cl.Username, cl.DisplayName, cl.PublicKey, cl.Status, cl.Role, cl.IsActive, cl.AvatarPath
+            FROM Contacts c
+            JOIN Clients cl ON cl.Id = c.ContactId
+            WHERE c.UserId = @uid
+            ORDER BY cl.DisplayName, cl.Username";
+        cmd.Parameters.AddWithValue("@uid", userId);
+        using var reader = cmd.ExecuteReader();
+        while (reader.Read())
+            list.Add(ReadUserRecord(reader));
+        return list;
+    }
+
+    private static UserRecord ReadUserRecord(SqliteDataReader reader) => new(
+        Id: reader.GetInt32(0),
+        Username: reader.GetString(1),
+        DisplayName: reader.GetString(2),
+        PublicKey: reader.GetString(3),
+        Status: reader.GetString(4),
+        Role: reader.GetString(5),
+        IsActive: reader.GetInt64(6) == 1,
+        AvatarPath: reader.IsDBNull(7) ? null : reader.GetString(7));
 
     // ---------- Роли, профиль, блокировка ----------
 
@@ -266,21 +392,30 @@ public sealed class UserRepository : IUserRepository
         Log.Debug("PublicKey updated userId={UserId}", userId);
     }
 
-    public void UpdateUserName(int id, string userName)
+    public void UpdateDisplayName(int id, string displayName)
     {
         using var conn = _factory.OpenConnection();
         var cmd = conn.CreateCommand();
-        cmd.CommandText = "UPDATE Clients SET UserName = @name WHERE Id = @id";
-        cmd.Parameters.AddWithValue("@name", userName);
+        cmd.CommandText = "UPDATE Clients SET DisplayName = @name WHERE Id = @id";
+        cmd.Parameters.AddWithValue("@name", displayName);
         cmd.Parameters.AddWithValue("@id", id);
         cmd.ExecuteNonQuery();
     }
 
-    public string? GetUserName(int id)
+    public string? GetDisplayName(int id)
     {
         using var conn = _factory.OpenConnection();
         var cmd = conn.CreateCommand();
-        cmd.CommandText = "SELECT UserName FROM Clients WHERE Id = @id";
+        cmd.CommandText = "SELECT DisplayName FROM Clients WHERE Id = @id";
+        cmd.Parameters.AddWithValue("@id", id);
+        return cmd.ExecuteScalar() as string;
+    }
+
+    public string? GetUsername(int id)
+    {
+        using var conn = _factory.OpenConnection();
+        var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT Username FROM Clients WHERE Id = @id";
         cmd.Parameters.AddWithValue("@id", id);
         return cmd.ExecuteScalar() as string;
     }
@@ -306,6 +441,16 @@ public sealed class UserRepository : IUserRepository
         cmd.ExecuteNonQuery();
 
         tx.Commit(); // симметричная пара атомарно: не останется одностороннего контакта
+    }
+
+    public void RemoveContact(int userId, int contactId)
+    {
+        using var conn = _factory.OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM Contacts WHERE UserId = @uid AND ContactId = @cid";
+        cmd.Parameters.AddWithValue("@uid", userId);
+        cmd.Parameters.AddWithValue("@cid", contactId);
+        cmd.ExecuteNonQuery();
     }
 
     public List<int> GetContactIds(int userId)
