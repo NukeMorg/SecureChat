@@ -57,4 +57,39 @@ public class SqliteDatabaseSchemaTests : DatabaseTestBase
         reopened.Initialize();
         Assert.Equal("Employee", Users.GetUserRole(userId));
     }
+
+    [Fact]
+    public void Clients_HasUsernameAndDisplayName_AndUniqueCaseInsensitiveIndex()
+    {
+        using var conn = Factory.OpenConnection();
+
+        var columns = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var cmd = new SqliteCommand("PRAGMA table_info(Clients);", conn))
+        using (var reader = cmd.ExecuteReader())
+        {
+            while (reader.Read()) columns.Add(reader.GetString(1));
+        }
+
+        Assert.Contains("Username", columns);
+        Assert.Contains("DisplayName", columns);
+        Assert.DoesNotContain("UserName", columns);
+
+        var indexes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        using (var cmd = new SqliteCommand("SELECT name FROM sqlite_master WHERE type='index' AND tbl_name='Clients';", conn))
+        using (var reader = cmd.ExecuteReader())
+        {
+            while (reader.Read()) indexes.Add(reader.GetString(0));
+        }
+
+        Assert.Contains("IX_Clients_Username", indexes);
+
+        // Индекс запрещает дубликаты Username даже в разном регистре на уровне БД
+        using (var insert1 = new SqliteCommand(
+            "INSERT INTO Clients (Email, PasswordHash, Salt, PublicKey, Username, DisplayName) VALUES ('u1@t.local', 'h', 's', 'PK', 'alice_dev', 'Alice');", conn))
+            insert1.ExecuteNonQuery();
+
+        using var insertDup = new SqliteCommand(
+            "INSERT INTO Clients (Email, PasswordHash, Salt, PublicKey, Username, DisplayName) VALUES ('u2@t.local', 'h', 's', 'PK', 'ALICE_DEV', 'Alice 2');", conn);
+        Assert.Throws<SqliteException>(() => insertDup.ExecuteNonQuery());
+    }
 }

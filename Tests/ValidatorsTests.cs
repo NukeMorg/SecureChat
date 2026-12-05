@@ -41,23 +41,57 @@ public class ValidatorsTests
         Assert.False(Validators.IsValidPassword(password));
 
     [Fact]
-    public void IsValidUserName_AcceptsNormalName() =>
-        Assert.True(Validators.IsValidUserName("Иван Петров"));
+    public void IsValidDisplayName_AcceptsNormalName() =>
+        Assert.True(Validators.IsValidDisplayName("Иван Петров"));
 
     [Theory]
     [InlineData(null)]
     [InlineData("")]
     [InlineData("   ")]
-    public void IsValidUserName_RejectsEmpty(string? name) =>
-        Assert.False(Validators.IsValidUserName(name));
+    public void IsValidDisplayName_RejectsEmpty(string? name) =>
+        Assert.False(Validators.IsValidDisplayName(name));
 
     [Fact]
-    public void IsValidUserName_RejectsTooLong()
+    public void IsValidDisplayName_RejectsTooLong()
     {
         var longName = new string('a', 101);
-        Assert.False(Validators.IsValidUserName(longName));
-        Assert.True(Validators.IsValidUserName(new string('a', 100)));
+        Assert.False(Validators.IsValidDisplayName(longName));
+        Assert.True(Validators.IsValidDisplayName(new string('a', 100)));
     }
+
+    [Theory]
+    [InlineData("ivan", "ivan")]
+    [InlineData("  @Ivan_Petrov  ", "ivan_petrov")]
+    [InlineData("@ALICE", "alice")]
+    [InlineData("  @  bob_1 ", "bob_1")]
+    [InlineData(null, "")]
+    [InlineData("   ", "")]
+    public void NormalizeUsername_TrimsAtSignWhitespaceAndLowercases(string? input, string expected) =>
+        Assert.Equal(expected, Validators.NormalizeUsername(input));
+
+    [Theory]
+    [InlineData("ivan")]
+    [InlineData("ivan_petrov")]
+    [InlineData("user_01")]
+    [InlineData("Ivan_99")]
+    [InlineData("a12")]
+    [InlineData("abcdefghijklmnopqrstuvwxyz012345")] // 32 символа
+    public void ValidateUsername_AcceptsValid(string username) =>
+        Assert.True(Validators.ValidateUsername(username));
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("ab")]                              // короче 3
+    [InlineData("abcdefghijklmnopqrstuvwxyz0123456")] // 33 символа
+    [InlineData("123456")]                          // только цифры
+    [InlineData("___")]                             // нет букв
+    [InlineData("ivan petrov")]                     // пробел
+    [InlineData("@ivan")]                           // символ @ до нормализации
+    [InlineData("ivan-petrov")]                     // дефис запрещён
+    [InlineData("иван")]                            // кириллица запрещена
+    public void ValidateUsername_RejectsInvalid(string? username) =>
+        Assert.False(Validators.ValidateUsername(username));
 
     [Fact]
     public void HasControlCharacters_DetectsControlButAllowsNewlineAndTab()

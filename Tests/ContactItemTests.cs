@@ -47,4 +47,17 @@ public class ContactItemTests
         Assert.Contains(nameof(ContactItem.Name), changed);
         Assert.Contains(nameof(ContactItem.RawName), changed);
     }
+
+    [Fact]
+    public void Username_And_UsernameTag_UpdateAndFallback()
+    {
+        var item = new ContactItem { Id = 9, Username = "ivan_petrov" };
+
+        Assert.Equal("@ivan_petrov", item.Name);
+        Assert.Equal("@ivan_petrov", item.UsernameTag);
+
+        item.RawName = "Иван Петров";
+        Assert.Equal("Иван Петров", item.Name);
+        Assert.Equal("@ivan_petrov", item.UsernameTag);
+    }
 }
