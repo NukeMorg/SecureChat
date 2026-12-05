@@ -52,6 +52,9 @@ public interface IMessageRepository
     /// <summary>Страница истории канала: до limit сообщений старее курсора, по убыванию времени.</summary>
     (List<ChannelMessageDto> messages, bool hasMore) GetChannelHistoryPage(
         string channelId, string? beforeTimestamp, int limit);
+
+    /// <summary>Удаление истории личной переписки между двумя пользователями.</summary>
+    void DeleteDirectConversation(int user1, int user2);
 }
 
 public sealed class MessageRepository : IMessageRepository
@@ -217,6 +220,20 @@ public sealed class MessageRepository : IMessageRepository
         Log.Debug("GetHistoryPage user1={U1} user2={U2} count={Count} hasMore={HasMore}",
             user1, user2, list.Count, hasMore);
         return (list, hasMore);
+    }
+
+    public void DeleteDirectConversation(int user1, int user2)
+    {
+        using var conn = _factory.OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = @"
+            DELETE FROM Messages
+            WHERE ChannelId IS NULL
+              AND ((SenderId = @u1 AND ReceiverId = @u2) OR (SenderId = @u2 AND ReceiverId = @u1))";
+        cmd.Parameters.AddWithValue("@u1", user1);
+        cmd.Parameters.AddWithValue("@u2", user2);
+        int rows = cmd.ExecuteNonQuery();
+        Log.Debug("DeleteDirectConversation user1={U1} user2={U2} deleted={Count}", user1, user2, rows);
     }
 
     private static bool HasOlderDirectMessages(SqliteConnection conn, int user1, int user2, string oldestTimestamp)

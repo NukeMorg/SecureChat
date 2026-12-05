@@ -13,6 +13,8 @@
         </Border>
         <TextBlock x:Name="NameText" Text="{Binding DisplayName}" FontSize="18" FontWeight="Bold"
                    HorizontalAlignment="Center" Margin="0,12,0,2"/>
+        <TextBlock x:Name="UsernameText" Text="{Binding UsernameText}" FontSize="13" FontWeight="SemiBold"
+                   HorizontalAlignment="Center" Margin="0,0,0,2" Foreground="#FF1E88E5"/>
         <TextBlock x:Name="IdRoleText" Text="{Binding IdRoleText}" FontSize="12" HorizontalAlignment="Center"
                    Foreground="{DynamicResource StatusForeground}"/>
         <TextBlock x:Name="OnlineText" Text="{Binding OnlineText}" FontSize="12" HorizontalAlignment="Center" Margin="0,6,0,0"

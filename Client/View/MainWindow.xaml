@@ -29,12 +29,21 @@
             <MenuItem Header="Удалить" Command="{Binding DeleteMessageCommand}"/>
         </ContextMenu>
 
-        <!-- Единый список: шаблон контакта (имя из профиля; ID — в подсказке) -->
+        <!-- Контекстное меню чата / канала / группы: DataContext через PlacementTarget.Tag = ViewModel -->
+        <ContextMenu x:Key="ChatListItemMenu"
+                     DataContext="{Binding PlacementTarget.Tag, RelativeSource={RelativeSource Self}}">
+            <MenuItem Header="{Binding [CmLeaveChat], Source={x:Static local:LocalizationSource.Instance}}"
+                      Command="{Binding ExitChatCommand}"/>
+            <MenuItem Header="{Binding [CmLeaveAndDeleteChat], Source={x:Static local:LocalizationSource.Instance}}"
+                      Command="{Binding ExitAndDeleteChatCommand}"/>
+        </ContextMenu>
+
+        <!-- Единый список: шаблон контакта (DisplayName; @Username — в подсказке) -->
         <DataTemplate x:Key="ContactTemplate">
             <Border Background="{DynamicResource ContactItemBackground}" CornerRadius="6" Margin="2" Padding="8"
                     ToolTipService.InitialShowDelay="500">
                 <Border.ToolTip>
-                    <TextBlock Text="{Binding Id, StringFormat='ID: {0}'}"/>
+                    <TextBlock Text="{Binding UsernameTag}"/>
                 </Border.ToolTip>
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -219,7 +228,7 @@
                         </StackPanel>
                     </StackPanel>
 
-                    <!-- Единое поле поиска по имени и добавления диалога по ID + Enter -->
+                    <!-- Единое поле поиска по имени/username и добавления контакта по @username + Enter -->
                     <Grid Grid.Row="1" Margin="5,2,5,8">
                         <TextBox x:Name="SearchAndAddTextBox" Height="28" Padding="6,4"
                                  Background="{DynamicResource InputAreaBackground}" Foreground="{DynamicResource ForegroundColor}"
@@ -255,6 +264,9 @@
                             <Style TargetType="ListBoxItem">
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
                                 <Setter Property="Background" Value="Transparent"/>
+                                <Setter Property="Tag" Value="{Binding DataContext, RelativeSource={RelativeSource AncestorType=ListBox}}"/>
+                                <Setter Property="ContextMenu" Value="{StaticResource ChatListItemMenu}"/>
+                                <EventSetter Event="PreviewMouseRightButtonDown" Handler="ChatListRow_PreviewMouseRightButtonDown"/>
                             </Style>
                         </ListBox.ItemContainerStyle>
                     </ListBox>

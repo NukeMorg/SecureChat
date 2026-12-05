@@ -9,8 +9,10 @@ namespace SecureChat.Client.Services;
 public class UserSession
 {
     public int UserId { get; }
+    /// <summary>Уникальный хэндл пользователя.</summary>
+    public string Username { get; set; }
     /// <summary>Отображаемое имя; обновляется при смене профиля (UpdateProfile).</summary>
-    public string UserName { get; set; }
+    public string DisplayName { get; set; }
     public string Token { get; }
     public string ServerUrl { get; }
     public string PublicKeyPem { get; }
@@ -18,11 +20,12 @@ public class UserSession
     /// <summary>Серверная роль на момент входа ("Admin" | "Employee").</summary>
     public string Role { get; set; }
 
-    public UserSession(int userId, string userName, string token, string serverUrl,
+    public UserSession(int userId, string username, string displayName, string token, string serverUrl,
         string publicKeyPem, string privateKeyPem, string role)
     {
         UserId = userId;
-        UserName = userName;
+        Username = username;
+        DisplayName = string.IsNullOrWhiteSpace(displayName) ? username : displayName;
         Token = token;
         ServerUrl = serverUrl;
         PublicKeyPem = publicKeyPem;

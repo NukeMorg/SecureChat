@@ -32,7 +32,7 @@ public class ChannelKeyServiceTests
         public Fixture()
         {
             var (pub, priv) = Crypto.GenerateRsaKeyPair();
-            Sessions.Set(new UserSession(SelfId, "Self", "token", "url", pub, priv, "Employee"));
+            Sessions.Set(new UserSession(SelfId, "self_user", "Self", "token", "url", pub, priv, "Employee"));
             var publicKeys = new ContactPublicKeyService(Network);
             Service = new ChannelKeyService(Network, Crypto, ReceiverCrypto, publicKeys, Sessions);
         }
@@ -55,7 +55,13 @@ public class ChannelKeyServiceTests
         }
     }
 
-    private static ChannelMemberDto Member(int id) => new() { UserId = id, UserName = $"U{id}", Role = "Member" };
+    private static ChannelMemberDto Member(int id) => new()
+    {
+        UserId = id,
+        Username = $"user_{id}",
+        DisplayName = $"U{id}",
+        Role = "Member"
+    };
 
     // ---------- Ротация ----------
 

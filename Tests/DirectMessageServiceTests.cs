@@ -27,7 +27,7 @@ public class DirectMessageServiceTests
         {
             ReceiverKeys = Crypto.GenerateRsaKeyPair();
             var (selfPub, selfPriv) = Crypto.GenerateRsaKeyPair();
-            Sessions.Set(new UserSession(SelfId, "Self", "token", "url", selfPub, selfPriv, "Employee"));
+            Sessions.Set(new UserSession(SelfId, "self_user", "Self", "token", "url", selfPub, selfPriv, "Employee"));
             Network.PublicKeys[ReceiverId] = ReceiverKeys.PublicPem;
             var publicKeys = new ContactPublicKeyService(Network);
             Service = new DirectMessageService(Network, Crypto, Dialogs, publicKeys, Sessions);

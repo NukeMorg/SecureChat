@@ -36,7 +36,7 @@ public class SessionRepositoryTests : IDisposable
     public void Dispose() => _tempDir.Dispose();
 
     private int RegisterUser(string email) =>
-        _users.RegisterUser(email, "Passw0rd!x", "User", "PK")
+        _users.RegisterUser(email, "Passw0rd!x", $"u_{Guid.NewGuid():N}"[..16], "User", "PK")
         ?? throw new InvalidOperationException($"RegisterUser failed for {email}");
 
     [Fact]

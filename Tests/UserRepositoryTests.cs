@@ -23,20 +23,40 @@ public class UserRepositoryTests : DatabaseTestBase
     [Fact]
     public void RegisterUser_DuplicateEmail_ReturnsNull()
     {
-        Assert.NotNull(Users.RegisterUser("dup@test.local", "Passw0rd!x", "Alice", "PK"));
-        Assert.Null(Users.RegisterUser("dup@test.local", "Passw0rd!y", "Bob", "PK2"));
+        Assert.NotNull(Users.RegisterUser("dup@test.local", "Passw0rd!x", "alice_u", "Alice", "PK"));
+        Assert.Null(Users.RegisterUser("dup@test.local", "Passw0rd!y", "bob_u", "Bob", "PK2"));
     }
 
     [Fact]
-    public void Authenticate_CorrectCredentials_ReturnsUserAndName()
+    public void RegisterUser_DuplicateUsernameCaseInsensitive_ReturnsNull()
     {
-        int registered = RegisterTestUser("auth@test.local", name: "Alice");
+        Assert.NotNull(Users.RegisterUser("u1@test.local", "Passw0rd!x", "Ivan_Dev", "Ivan", "PK"));
+        Assert.Null(Users.RegisterUser("u2@test.local", "Passw0rd!y", "ivan_dev", "Ivan 2", "PK2"));
+    }
+
+    [Fact]
+    public async Task RegisterUser_EmptyDisplayName_DefaultsToUsername()
+    {
+        int? id = Users.RegisterUser("nodisp@test.local", "Passw0rd!x", "Nikita_99", "", "PK");
+        Assert.NotNull(id);
+
+        var user = await Users.GetByUsernameAsync("nikita_99");
+        Assert.NotNull(user);
+        Assert.Equal("nikita_99", user!.Username);
+        Assert.Equal("nikita_99", user.DisplayName);
+    }
+
+    [Fact]
+    public void Authenticate_CorrectCredentials_ReturnsUserAndNames()
+    {
+        int registered = RegisterTestUser("auth@test.local", name: "Alice Display", username: "alice_auth");
 
         var auth = Users.Authenticate("auth@test.local", "Passw0rd!x");
 
         Assert.NotNull(auth);
         Assert.Equal(registered, auth!.Value.id);
-        Assert.Equal("Alice", auth.Value.name);
+        Assert.Equal("alice_auth", auth.Value.username);
+        Assert.Equal("Alice Display", auth.Value.displayName);
     }
 
     [Fact]
@@ -109,7 +129,7 @@ public class UserRepositoryTests : DatabaseTestBase
     [Fact]
     public void VerifyPasswordForUser_CorrectPassword_ReturnsTrueWithoutUpgrade()
     {
-        var registered = Users.RegisterUser("verify@test.local", "Passw0rd!x", "Alice", "PK");
+        var registered = Users.RegisterUser("verify@test.local", "Passw0rd!x", "verify_u", "Alice", "PK");
         Assert.NotNull(registered);
 
         bool ok = Users.VerifyPasswordForUser(registered!.Value, "Passw0rd!x", out string? upgradeHash);
@@ -133,11 +153,34 @@ public class UserRepositoryTests : DatabaseTestBase
     }
 
     [Fact]
-    public void UpdateUserName_GetUserName_RoundTrip()
+    public void UpdateDisplayName_GetDisplayName_RoundTrip()
     {
-        int userId = RegisterTestUser("username@test.local", name: "Original");
-        Users.UpdateUserName(userId, "Renamed");
-        Assert.Equal("Renamed", Users.GetUserName(userId));
+        int userId = RegisterTestUser("username@test.local", name: "Original", username: "orig_user");
+        Users.UpdateDisplayName(userId, "Renamed");
+        Assert.Equal("Renamed", Users.GetDisplayName(userId));
+        Assert.Equal("orig_user", Users.GetUsername(userId));
+    }
+
+    [Fact]
+    public async Task UsernameLookupAndSearch_WorkCaseInsensitively()
+    {
+        int u1 = RegisterTestUser("s1@test.local", name: "Иван", username: "ivan_dev");
+        RegisterTestUser("s2@test.local", name: "Ирина", username: "irina_qa");
+        RegisterTestUser("s3@test.local", name: "Борис", username: "boris_pm");
+
+        Assert.True(await Users.IsUsernameTakenAsync("@IVAN_DEV"));
+        Assert.False(await Users.IsUsernameTakenAsync("missing_user"));
+
+        var found = await Users.GetByUsernameAsync("  @Ivan_Dev ");
+        Assert.NotNull(found);
+        Assert.Equal(u1, found!.Id);
+        Assert.Equal("ivan_dev", found.Username);
+        Assert.Equal("Иван", found.DisplayName);
+
+        var matches = await Users.SearchByUsernameAsync("@i", 10);
+        Assert.Equal(2, matches.Count);
+        Assert.Contains(matches, m => m.Username == "ivan_dev");
+        Assert.Contains(matches, m => m.Username == "irina_qa");
     }
 
     // ---------- Публичные ключи ----------
@@ -174,6 +217,19 @@ public class UserRepositoryTests : DatabaseTestBase
         Users.AddContact(alice, bob); // повторная попытка не должна дублировать
 
         Assert.Equal([bob], Users.GetContactIds(alice));
+        Assert.Equal([alice], Users.GetContactIds(bob));
+    }
+
+    [Fact]
+    public void RemoveContact_RemovesOnlyForCaller()
+    {
+        int alice = RegisterTestUser("alice2@test.local");
+        int bob = RegisterTestUser("bob2@test.local");
+        Users.AddContact(alice, bob);
+
+        Users.RemoveContact(alice, bob);
+
+        Assert.Empty(Users.GetContactIds(alice));
         Assert.Equal([alice], Users.GetContactIds(bob));
     }
 }

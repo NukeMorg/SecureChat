@@ -32,9 +32,14 @@ public abstract class DatabaseTestBase : IDisposable
         Audit = new AuditRepository(Factory);
     }
 
-    protected int RegisterTestUser(string email, string password = "Passw0rd!x", string name = "User") =>
-        Users.RegisterUser(email, password, name, "-----BEGIN PUBLIC KEY-----TEST-----END PUBLIC KEY-----")
-        ?? throw new InvalidOperationException($"RegisterUser failed for {email}");
+    private int _userSeq;
+
+    protected int RegisterTestUser(string email, string password = "Passw0rd!x", string name = "User", string? username = null)
+    {
+        string finalUsername = username ?? $"user_{System.Threading.Interlocked.Increment(ref _userSeq)}";
+        return Users.RegisterUser(email, password, finalUsername, name, "-----BEGIN PUBLIC KEY-----TEST-----END PUBLIC KEY-----")
+            ?? throw new InvalidOperationException($"RegisterUser failed for {email}");
+    }
 
     public void Dispose() => _tempDir.Dispose();
 }

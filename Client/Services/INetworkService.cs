@@ -27,6 +27,7 @@ public interface INetworkService
     event Action<ChannelMemberAddedPayload>? OnChannelMemberAdded;
     event Action<ChannelMemberRemovedPayload>? OnChannelMemberRemoved;
     event Action<ChannelMemberRoleChangedPayload>? OnChannelMemberRoleChanged;
+    event Action<ChannelDeletedPayload>? OnChannelDeleted;
     event Action<IncomingChannelMessagePayload>? OnIncomingChannelMessage;
     event Action<MessageEditedPayload>? OnMessageEdited;
     event Action<MessageDeletedPayload>? OnMessageDeleted;
@@ -60,6 +61,7 @@ public interface INetworkService
     Task<PublicKeyResponsePayload?> GetPublicKeyAsync(GetPublicKeyPayload payload);
     Task<UserInfoResponsePayload?> GetUserInfoAsync(GetUserInfoPayload payload);
     Task<AddContactResponsePayload?> AddContactAsync(AddContactPayload payload);
+    Task<SimpleStatusPayload?> RemoveContactAsync(RemoveContactPayload payload);
     Task UpdateProfileAsync(UpdateProfilePayload payload);
 
     // ---------- Администрирование и профиль ----------
@@ -79,6 +81,8 @@ public interface INetworkService
     Task<ChannelMembersPayload?> GetChannelMembersAsync(JoinChannelPayload payload);
     Task<SimpleStatusPayload?> JoinChannelAsync(JoinChannelPayload payload);
     Task<SimpleStatusPayload?> LeaveChannelAsync(JoinChannelPayload payload);
+    Task<SimpleStatusPayload?> ExitChannelAsync(JoinChannelPayload payload);
+    Task<SimpleStatusPayload?> DeleteChannelAsync(JoinChannelPayload payload);
     Task<SimpleStatusPayload?> AddChannelMemberAsync(AddChannelMemberPayload payload);
     Task<SimpleStatusPayload?> RemoveChannelMemberAsync(RemoveChannelMemberPayload payload);
     Task<SimpleStatusPayload?> SetChannelMemberRoleAsync(SetChannelMemberRolePayload payload);

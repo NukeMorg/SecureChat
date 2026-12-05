@@ -31,14 +31,15 @@ public partial class MainViewModel
         if (string.IsNullOrEmpty(query)) _contactsView.Filter = null;
         else
         {
+            string normQuery = Validators.NormalizeUsername(query);
             _contactsView.Filter = item =>
             {
                 if (item is ContactItem contact)
                 {
-                    // Поиск по имени из профиля (регистронезависимо, запрос уже обрезан);
-                    // точный ID оставлен для добавления/открытия диалога по ID
+                    // Поиск по отображаемому имени (DisplayName) и уникальному Username (с '@' или без)
                     return contact.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
-                        || contact.Id.ToString() == query;
+                        || (!string.IsNullOrEmpty(normQuery) && !string.IsNullOrEmpty(contact.Username) &&
+                            contact.Username.Contains(normQuery, StringComparison.OrdinalIgnoreCase));
                 }
                 return false;
             };
@@ -49,46 +50,81 @@ public partial class MainViewModel
     [RelayCommand]
     private async Task AddContactFromSearchAsync()
     {
-        string input = SearchQuery.Trim();
-        if (string.IsNullOrEmpty(input)) return;
+        string rawInput = SearchQuery.Trim();
+        if (string.IsNullOrEmpty(rawInput)) return;
 
-        if (int.TryParse(input, out int id) && id > 0)
+        string normUsername = Validators.NormalizeUsername(rawInput);
+
+        var existingByUsername = _contacts.FirstOrDefault(
+            c => !string.IsNullOrEmpty(c.Username) &&
+                 string.Equals(c.Username, normUsername, StringComparison.OrdinalIgnoreCase));
+        if (existingByUsername != null)
         {
-            if (id == _clientId)
+            SearchQuery = "";
+            SelectedChat = existingByUsername;
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(_username) &&
+            string.Equals(normUsername, _username, StringComparison.OrdinalIgnoreCase))
+        {
+            _dialogs.ShowWarning("Нельзя начать диалог с самим собой.", "Ошибка");
+            return;
+        }
+
+        if (Validators.ValidateUsername(normUsername))
+        {
+            var addResp = await _network.AddContactAsync(new AddContactPayload { Username = normUsername });
+            if (addResp == null)
+            {
+                _dialogs.ShowError("Сервер не ответил. Попробуйте ещё раз.", "Ошибка");
+                return;
+            }
+            if (addResp.Status == "CannotAddSelf")
             {
                 _dialogs.ShowWarning("Нельзя начать диалог с самим собой.", "Ошибка");
                 return;
             }
-            var existingContact = _contacts.FirstOrDefault(c => c.Id == id);
-            if (existingContact != null)
+            if (addResp.Status != "Ok")
             {
-                SearchQuery = "";
-                SelectedChat = existingContact;
+                _dialogs.ShowError($"Пользователь @{normUsername} не найден на сервере.", "Ошибка");
                 return;
             }
 
-            var newContact = new ContactItem { Id = id, RawName = $"User {id}", IsOnline = false };
-            _contacts.Add(newContact);
-            if (!_allDialogs.ContainsKey(id)) _allDialogs[id] = new ObservableCollection<DialogMessage>();
+            if (!string.IsNullOrEmpty(addResp.PublicKey))
+                _publicKeys.Set(addResp.ContactId, addResp.PublicKey);
 
-            var addResp = await _network.AddContactAsync(new AddContactPayload { ContactId = id });
-            if (addResp is { Status: "NotFound" })
+            var contact = _contacts.FirstOrDefault(c => c.Id == addResp.ContactId);
+            if (contact == null)
             {
-                RemoveUnknownContact(id);
-                return;
+                contact = new ContactItem
+                {
+                    Id = addResp.ContactId,
+                    Username = addResp.Username,
+                    RawName = addResp.DisplayName,
+                    IsOnline = addResp.IsOnline
+                };
+                _contacts.Add(contact);
+            }
+            else
+            {
+                contact.Username = addResp.Username;
+                contact.RawName = addResp.DisplayName;
+                contact.IsOnline = addResp.IsOnline;
             }
 
-            // имя из профиля — сразу из typed-ответа
-            var info = await _network.GetUserInfoAsync(new GetUserInfoPayload { TargetId = id });
-            if (info is { Status: "Ok" }) newContact.RawName = info.UserName;
+            if (!_allDialogs.ContainsKey(contact.Id))
+                _allDialogs[contact.Id] = new ObservableCollection<DialogMessage>();
 
             SearchQuery = "";
-            SelectedChat = newContact;
+            SelectedChat = contact;
         }
         else
         {
             var matchingContacts = _contactsView.Cast<ContactItem>().ToList();
             if (matchingContacts.Count == 1) SelectedChat = matchingContacts[0];
+            else if (rawInput.StartsWith('@'))
+                _dialogs.ShowWarning("Некорректный Username: 3–32 символа (латиница a-z, цифры 0-9, _).", "Ошибка");
         }
     }
 
@@ -101,7 +137,11 @@ public partial class MainViewModel
         RunOnUi(() =>
         {
             var contact = _contacts.FirstOrDefault(c => c.Id == update.UserId);
-            if (contact != null) contact.RawName = update.UserName;
+            if (contact != null)
+            {
+                if (!string.IsNullOrEmpty(update.Username)) contact.Username = update.Username;
+                contact.RawName = update.DisplayName;
+            }
         });
     }
 
@@ -113,7 +153,11 @@ public partial class MainViewModel
             if (info.Status == "Ok")
             {
                 var contact = _contacts.FirstOrDefault(c => c.Id == info.UserId);
-                if (contact != null) contact.RawName = info.UserName;
+                if (contact != null)
+                {
+                    contact.Username = info.Username;
+                    contact.RawName = info.DisplayName;
+                }
             }
         });
     }
@@ -129,7 +173,13 @@ public partial class MainViewModel
             {
                 if (!_allDialogs.ContainsKey(user.Id))
                     _allDialogs[user.Id] = new ObservableCollection<DialogMessage>();
-                _contacts.Add(new ContactItem { Id = user.Id, RawName = user.Name, IsOnline = user.IsOnline });
+                _contacts.Add(new ContactItem
+                {
+                    Id = user.Id,
+                    Username = user.Username,
+                    RawName = user.DisplayName,
+                    IsOnline = user.IsOnline
+                });
             }
             if (_contacts.Count > 0 && _currentContactId == -1 && SelectedChat == null)
                 SelectedChat = _contacts[0];

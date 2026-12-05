@@ -31,7 +31,8 @@ public class ChannelDto
     [JsonPropertyName("Id")] public string Id { get; set; } = "";
     [JsonPropertyName("Name")] public string Name { get; set; } = "";
     [JsonPropertyName("OwnerId")] public int OwnerId { get; set; }
-    [JsonPropertyName("OwnerName")] public string OwnerName { get; set; } = "";
+    [JsonPropertyName("OwnerUsername")] public string OwnerUsername { get; set; } = "";
+    [JsonPropertyName("OwnerDisplayName")] public string OwnerDisplayName { get; set; } = "";
     [JsonPropertyName("MembersCount")] public int MembersCount { get; set; }
     [JsonPropertyName("Type")] public string Type { get; set; } = "Group";              // "Group" | "Channel"
     [JsonPropertyName("MyRole")] public string MyRole { get; set; } = "Member";         // роль вызывающего: "Owner" | "Admin" | "Member"
@@ -47,7 +48,8 @@ public class ChannelListPayload
 public class ChannelMemberDto
 {
     [JsonPropertyName("UserId")] public int UserId { get; set; }
-    [JsonPropertyName("UserName")] public string UserName { get; set; } = "";
+    [JsonPropertyName("Username")] public string Username { get; set; } = "";
+    [JsonPropertyName("DisplayName")] public string DisplayName { get; set; } = "";
     [JsonPropertyName("Role")] public string Role { get; set; } = "Member"; // "Owner" | "Admin" | "Member" (роль в канале, не серверная)
     [JsonPropertyName("IsOnline")] public bool IsOnline { get; set; }
 }
@@ -59,11 +61,11 @@ public class ChannelMembersPayload
     [JsonPropertyName("Members")] public List<ChannelMemberDto> Members { get; set; } = new();
 }
 
-/// <summary>Добавление участника (владелец/админ канала). После успеха пригласивший выполняет ротацию GroupKey.</summary>
+/// <summary>Добавление участника (владелец/админ канала) по Username. После успеха пригласивший выполняет ротацию GroupKey.</summary>
 public class AddChannelMemberPayload
 {
     [JsonPropertyName("ChannelId")] public string ChannelId { get; set; } = "";
-    [JsonPropertyName("UserId")] public int UserId { get; set; }
+    [JsonPropertyName("Username")] public string Username { get; set; } = "";
 }
 
 /// <summary>Удаление участника (владелец/админ канала). После успеха выполняется ротация GroupKey.</summary>
@@ -130,6 +132,12 @@ public class ChannelMemberRoleChangedPayload
     [JsonPropertyName("ChannelId")] public string ChannelId { get; set; } = "";
     [JsonPropertyName("UserId")] public int UserId { get; set; }
     [JsonPropertyName("Role")] public string Role { get; set; } = "Member"; // "Admin" | "Member"
+}
+
+/// <summary>Событие: канал или группа удалены владельцем/администратором.</summary>
+public class ChannelDeletedPayload
+{
+    [JsonPropertyName("ChannelId")] public string ChannelId { get; set; } = "";
 }
 
 /// <summary>Исходящее сообщение канала. Шифртекст — AES-256-GCM на MessageKey из ratchet.</summary>

@@ -28,7 +28,9 @@ public partial class MainViewModel
         if (_channelMemberNames.ContainsKey(channelId)) return;
         var resp = await _network.GetChannelMembersAsync(new JoinChannelPayload { ChannelId = channelId });
         if (resp == null) return;
-        _channelMemberNames[channelId] = resp.Members.ToDictionary(m => m.UserId, m => m.UserName);
+        _channelMemberNames[channelId] = resp.Members.ToDictionary(
+            m => m.UserId,
+            m => string.IsNullOrWhiteSpace(m.DisplayName) ? $"@{m.Username}" : m.DisplayName);
     }
 
     private string GetChannelMemberName(string channelId, int userId) =>
@@ -652,26 +654,6 @@ public partial class MainViewModel
                         RunOnUi(() => _dialogs.ShowError($"Ошибка приёма файла: {ex.Message}", "Ошибка"));
                     }
                 });
-            }
-        });
-    }
-
-    /// <summary>Контакт не найден (результат AddContact) — убрать из списка, диалог закрыть.</summary>
-    private void RemoveUnknownContact(int contactId)
-    {
-        RunOnUi(() =>
-        {
-            _dialogs.ShowError($"Сотрудник с ID {contactId} не найден на сервере.", "Ошибка");
-            var contact = _contacts.FirstOrDefault(c => c.Id == contactId);
-            if (contact != null)
-            {
-                _contacts.Remove(contact);
-                if (_allDialogs.ContainsKey(contactId)) _allDialogs.Remove(contactId);
-                if (_currentContactId == contactId)
-                {
-                    _currentContactId = -1;
-                    CurrentMessages = null;
-                }
             }
         });
     }

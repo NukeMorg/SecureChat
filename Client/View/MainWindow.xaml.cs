@@ -55,6 +55,13 @@ public partial class MainWindow : Window
             MessagesListBox.SelectedItem = item.DataContext;
     }
 
+    /// <summary>Правый клик по строке чата/канала/группы — выбираем элемент для контекстного меню.</summary>
+    private void ChatListRow_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is ListBoxItem item && item.DataContext is ContactItem or ChannelItem)
+            ContactsListBox.SelectedItem = item.DataContext;
+    }
+
     private void MessageTextBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control)

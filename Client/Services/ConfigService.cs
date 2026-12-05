@@ -9,7 +9,7 @@ using Serilog;
 namespace SecureChat.Client.Services;
 
 /// <summary>Сессия, сохраняемая в config.json для автоматического входа.</summary>
-public record AutoLoginSession(int UserId, string UserName, string Token, string PublicKey, string PrivateKey, string Role);
+public record AutoLoginSession(int UserId, string Username, string DisplayName, string Token, string PublicKey, string PrivateKey, string Role);
 
 /// <summary>Сохранённые учётные данные для предзаполнения формы входа.</summary>
 public sealed record SavedCredentials(string PublicKeyPem, string PrivateKeyPem, bool RememberMe, string Login);
@@ -101,7 +101,8 @@ public sealed class ConfigService : IConfigService
             var cfg = new Dictionary<string, string>
             {
                 ["ClientId"] = session.UserId.ToString(),
-                ["UserName"] = session.UserName,
+                ["Username"] = session.Username,
+                ["DisplayName"] = session.DisplayName,
                 // секреты шифруются через DPAPI (CurrentUser)
                 ["Token"] = SecretProtector.Protect(session.Token),
                 ["PublicKey"] = session.PublicKey,
@@ -152,13 +153,16 @@ public sealed class ConfigService : IConfigService
             if (!cfg.TryGetValue("PublicKey", out var pub) || string.IsNullOrEmpty(pub)) return null;
             if (!cfg.TryGetValue("PrivateKey", out var privRaw) || string.IsNullOrEmpty(privRaw)) return null;
             if (!cfg.TryGetValue("ClientId", out var idStr) || !int.TryParse(idStr, out var id)) return null;
-            if (!cfg.TryGetValue("UserName", out var name) || string.IsNullOrEmpty(name)) return null;
+            cfg.TryGetValue("Username", out var username);
+            if (!cfg.TryGetValue("DisplayName", out var displayName) || string.IsNullOrEmpty(displayName))
+                cfg.TryGetValue("UserName", out displayName);
+            if (string.IsNullOrEmpty(displayName) && string.IsNullOrEmpty(username)) return null;
 
             string? token = SecretProtector.Unprotect(tokenRaw);
             string? privateKey = SecretProtector.Unprotect(privRaw);
             if (string.IsNullOrEmpty(token) || string.IsNullOrEmpty(privateKey)) return null;
 
-            return new AutoLoginSession(id, name, token, pub, privateKey, "Employee");
+            return new AutoLoginSession(id, username ?? "", displayName ?? username ?? "", token, pub, privateKey, "Employee");
         }
         catch (Exception ex)
         {
@@ -186,7 +190,8 @@ public sealed class ConfigService : IConfigService
 
                     return new AutoLoginSession(
                         resp.UserId,
-                        string.IsNullOrEmpty(resp.UserName) ? saved.UserName : resp.UserName,
+                        string.IsNullOrEmpty(resp.Username) ? saved.Username : resp.Username,
+                        string.IsNullOrEmpty(resp.DisplayName) ? saved.DisplayName : resp.DisplayName,
                         saved.Token, saved.PublicKey, saved.PrivateKey,
                         string.IsNullOrEmpty(resp.Role) ? "Employee" : resp.Role);
                 }

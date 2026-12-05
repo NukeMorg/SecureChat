@@ -13,9 +13,13 @@ public static partial class Validators
     [GeneratedRegex(@"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$", RegexOptions.NonBacktracking)]
     private static partial Regex EmailRegex();
 
+    /// <summary>Уникальный хэндл: 3–32 символа, латиница a-z, цифры 0-9 и _ (минимум одна буква).</summary>
+    [GeneratedRegex(@"^[a-zA-Z0-9_]+$", RegexOptions.NonBacktracking)]
+    private static partial Regex UsernameRegex();
+
     // Лимиты длин — из ProtocolLimits (единый источник, DRY):
     // дубликаты здесь приводили к расхождению серверной и клиентской проверки.
-    private const int MinUserNameLength = 1;
+    private const int MinDisplayNameLength = 1;
     private const int MinPasswordLength = 8;
 
     public static bool IsValidEmail(string? email) =>
@@ -30,11 +34,37 @@ public static partial class Validators
         && password.Any(char.IsLetter)
         && password.Any(char.IsDigit);
 
-    /// <summary>Имя пользователя: 1–100 символов, без запрещённых управляющих символов.</summary>
-    public static bool IsValidUserName(string? userName) =>
-        !string.IsNullOrWhiteSpace(userName)
-        && userName.Length is >= MinUserNameLength and <= ProtocolLimits.MaxUserNameLength
-        && !HasControlCharacters(userName);
+    /// <summary>
+    /// Нормализация пользовательского ввода для Username:
+    /// обрезает пробелы и ведущий символ '@', приводит к нижнему регистру.
+    /// </summary>
+    public static string NormalizeUsername(string? username)
+    {
+        if (string.IsNullOrWhiteSpace(username)) return string.Empty;
+        string trimmed = username.Trim();
+        if (trimmed.StartsWith('@'))
+            trimmed = trimmed[1..].TrimStart();
+        return trimmed.ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// Проверка валидности Username: длина 3–32, только латиница (a-z), цифры (0-9) и '_',
+    /// не может состоять только из цифр (обязательна хотя бы одна латинская буква).
+    /// </summary>
+    public static bool ValidateUsername(string? username)
+    {
+        if (string.IsNullOrEmpty(username)) return false;
+        if (username.Length is < ProtocolLimits.MinUsernameLength or > ProtocolLimits.MaxUsernameLength)
+            return false;
+        if (!UsernameRegex().IsMatch(username)) return false;
+        return username.Any(c => c is >= 'a' and <= 'z' or >= 'A' and <= 'Z');
+    }
+
+    /// <summary>Отображаемое имя: 1–100 символов, без запрещённых управляющих символов.</summary>
+    public static bool IsValidDisplayName(string? displayName) =>
+        !string.IsNullOrWhiteSpace(displayName)
+        && displayName.Length is >= MinDisplayNameLength and <= ProtocolLimits.MaxDisplayNameLength
+        && !HasControlCharacters(displayName);
 
     /// <summary>
     /// Управляющие символы запрещены, кроме \n и \t.

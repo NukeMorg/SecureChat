@@ -23,7 +23,9 @@ public static class ProtocolLimits
     // ---------- Профиль ----------
     /// <summary>Максимальная длина email (RFC 5321).</summary>
     public const int MaxEmailLength = 254;
-    public const int MaxUserNameLength = 100;
+    public const int MinUsernameLength = 3;
+    public const int MaxUsernameLength = 32;
+    public const int MaxDisplayNameLength = 100;
     public const int MaxStatusLength = 100;
     public const int MaxChannelNameLength = 100;
     public const int MaxBanReasonLength = 200;

@@ -50,7 +50,8 @@ public class LoginResponsePayload
 {
     [JsonPropertyName("Status")] public string Status { get; set; } = ""; // "Ok", "InvalidCredentials", "RateLimited", "Banned"
     [JsonPropertyName("UserId")] public int UserId { get; set; }
-    [JsonPropertyName("UserName")] public string UserName { get; set; } = "";
+    [JsonPropertyName("Username")] public string Username { get; set; } = "";
+    [JsonPropertyName("DisplayName")] public string DisplayName { get; set; } = "";
     [JsonPropertyName("Token")] public string Token { get; set; } = "";
     [JsonPropertyName("Role")] public string Role { get; set; } = "Employee";
 }
@@ -63,7 +64,8 @@ public class RegisterAccountPayload
     [JsonPropertyName("Email")] public string Email { get; set; } = "";
     [JsonPropertyName("Code")] public string Code { get; set; } = "";       // код из письма
     [JsonPropertyName("Password")] public string Password { get; set; } = "";
-    [JsonPropertyName("UserName")] public string UserName { get; set; } = "";
+    [JsonPropertyName("Username")] public string Username { get; set; } = "";
+    [JsonPropertyName("DisplayName")] public string DisplayName { get; set; } = "";
     [JsonPropertyName("PublicKey")] public string PublicKey { get; set; } = "";
 }
 
@@ -72,8 +74,10 @@ public class RegisterAccountPayload
 /// </summary>
 public class RegisterAccountResponsePayload
 {
-    [JsonPropertyName("Status")] public string Status { get; set; } = ""; // "Ok", "InvalidCode", "CodeExpired", "UserExists", "InvalidEmail", "WeakPassword", "InvalidUserName", "Error"
+    [JsonPropertyName("Status")] public string Status { get; set; } = ""; // "Ok", "InvalidCode", "CodeExpired", "CodeLocked", "UserExists", "UsernameTaken", "InvalidEmail", "WeakPassword", "InvalidUsername", "InvalidDisplayName", "Error"
     [JsonPropertyName("AssignedId")] public int AssignedId { get; set; }
+    [JsonPropertyName("Username")] public string Username { get; set; } = "";
+    [JsonPropertyName("DisplayName")] public string DisplayName { get; set; } = "";
     [JsonPropertyName("Token")] public string Token { get; set; } = "";
     [JsonPropertyName("Role")] public string Role { get; set; } = "Employee";
 }
@@ -94,7 +98,8 @@ public class HelloResponsePayload
 {
     [JsonPropertyName("Status")] public string Status { get; set; } = "";
     [JsonPropertyName("UserId")] public int UserId { get; set; }
-    [JsonPropertyName("UserName")] public string UserName { get; set; } = "";
+    [JsonPropertyName("Username")] public string Username { get; set; } = "";
+    [JsonPropertyName("DisplayName")] public string DisplayName { get; set; } = "";
     [JsonPropertyName("Role")] public string Role { get; set; } = "Employee";
 }
 
@@ -131,7 +136,8 @@ public class UserInfoResponsePayload
 {
     [JsonPropertyName("Status")] public string Status { get; set; } = "";
     [JsonPropertyName("UserId")] public int UserId { get; set; }
-    [JsonPropertyName("UserName")] public string UserName { get; set; } = "";
+    [JsonPropertyName("Username")] public string Username { get; set; } = "";
+    [JsonPropertyName("DisplayName")] public string DisplayName { get; set; } = "";
 }
 
 /// <summary>
@@ -201,7 +207,8 @@ public class DeliveryStatusPayload
 public class UserInfo
 {
     [JsonPropertyName("Id")] public int Id { get; set; }
-    [JsonPropertyName("Name")] public string Name { get; set; } = "";
+    [JsonPropertyName("Username")] public string Username { get; set; } = "";
+    [JsonPropertyName("DisplayName")] public string DisplayName { get; set; } = "";
     [JsonPropertyName("IsOnline")] public bool IsOnline { get; set; }
 }
 
@@ -214,11 +221,11 @@ public class ContactListPayload
 }
 
 /// <summary>
-/// Запрос на добавление контакта.
+/// Запрос на добавление контакта по уникальному Username.
 /// </summary>
 public class AddContactPayload
 {
-    [JsonPropertyName("ContactId")] public int ContactId { get; set; }
+    [JsonPropertyName("Username")] public string Username { get; set; } = "";
 }
 
 /// <summary>
@@ -228,6 +235,19 @@ public class AddContactResponsePayload
 {
     [JsonPropertyName("Status")] public string Status { get; set; } = "";
     [JsonPropertyName("ContactId")] public int ContactId { get; set; }
+    [JsonPropertyName("Username")] public string Username { get; set; } = "";
+    [JsonPropertyName("DisplayName")] public string DisplayName { get; set; } = "";
+    [JsonPropertyName("PublicKey")] public string PublicKey { get; set; } = "";
+    [JsonPropertyName("IsOnline")] public bool IsOnline { get; set; }
+}
+
+/// <summary>
+/// Запрос на выход из личного чата (удаление контакта, опционально — с удалением истории переписки).
+/// </summary>
+public class RemoveContactPayload
+{
+    [JsonPropertyName("ContactId")] public int ContactId { get; set; }
+    [JsonPropertyName("DeleteHistory")] public bool DeleteHistory { get; set; }
 }
 
 /// <summary>
@@ -239,11 +259,11 @@ public class OnlineStatusPayload
 }
 
 /// <summary>
-/// Запрос на обновление профиля.
+/// Запрос на обновление профиля (смена отображаемого имени).
 /// </summary>
 public class UpdateProfilePayload
 {
-    [JsonPropertyName("UserName")] public string UserName { get; set; } = "";
+    [JsonPropertyName("DisplayName")] public string DisplayName { get; set; } = "";
 }
 
 /// <summary>
@@ -252,7 +272,8 @@ public class UpdateProfilePayload
 public class UserProfileUpdatedPayload
 {
     [JsonPropertyName("UserId")] public int UserId { get; set; }
-    [JsonPropertyName("UserName")] public string UserName { get; set; } = "";
+    [JsonPropertyName("Username")] public string Username { get; set; } = "";
+    [JsonPropertyName("DisplayName")] public string DisplayName { get; set; } = "";
 }
 
 /// <summary>
@@ -438,7 +459,8 @@ public class GetUserProfilePayload
 public class UserProfileDto
 {
     [JsonPropertyName("UserId")] public int UserId { get; set; }
-    [JsonPropertyName("UserName")] public string UserName { get; set; } = "";
+    [JsonPropertyName("Username")] public string Username { get; set; } = "";
+    [JsonPropertyName("DisplayName")] public string DisplayName { get; set; } = "";
     [JsonPropertyName("Status")] public string Status { get; set; } = "";
     [JsonPropertyName("Role")] public string Role { get; set; } = "Employee";
     [JsonPropertyName("IsOnline")] public bool IsOnline { get; set; }

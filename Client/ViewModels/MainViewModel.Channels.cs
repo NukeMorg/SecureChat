@@ -30,6 +30,9 @@ public partial class MainViewModel
         _channels.Clear();
         foreach (var c in list.Channels)
         {
+            string ownerText = string.IsNullOrWhiteSpace(c.OwnerUsername)
+                ? c.OwnerDisplayName
+                : $"{c.OwnerDisplayName} (@{c.OwnerUsername})";
             _channels.Add(new ChannelItem
             {
                 Id = c.Id,
@@ -38,7 +41,7 @@ public partial class MainViewModel
                 IsOwner = c.OwnerId == _clientId,
                 Type = c.Type,
                 MyRole = c.MyRole,
-                Subtitle = $"{ChannelKindLabel(c.Type)} · {c.MembersCount} участн. · владелец: {c.OwnerName}"
+                Subtitle = $"{ChannelKindLabel(c.Type)} · {c.MembersCount} участн. · владелец: {ownerText}"
             });
         }
         UpdateChannelPermissions();
@@ -91,7 +94,7 @@ public partial class MainViewModel
         if (dialog.ShowDialog() != true) return;
 
         string name = dialog.ChannelName;
-        var selectedMembers = dialog.SelectedMemberIds;
+        var selectedMembers = dialog.SelectedMemberUsernames;
 
         var resp = await _network.CreateChannelAsync(new CreateChannelPayload { Name = name, Type = dialog.ChannelType });
         if (resp?.Status == "Ok")
@@ -99,18 +102,18 @@ public partial class MainViewModel
             // Owner генерирует GroupKey локально
             _channelCrypto.SetGroupKey(resp.ChannelId, _crypto.GenerateSessionKey());
 
-            // Добавляем выбранных участников
-            foreach (int memberId in selectedMembers)
+            // Добавляем выбранных участников по Username
+            foreach (string memberUsername in selectedMembers)
             {
                 var addResp = await _network.AddChannelMemberAsync(new AddChannelMemberPayload
                 {
                     ChannelId = resp.ChannelId,
-                    UserId = memberId
+                    Username = memberUsername
                 });
                 if (addResp?.Status != "Ok")
                 {
-                    Log.Warning("Failed to add member {UserId} to new channel {ChannelId}: {Status}",
-                        memberId, resp.ChannelId, addResp?.Status);
+                    Log.Warning("Failed to add member @{Username} to new channel {ChannelId}: {Status}",
+                        memberUsername, resp.ChannelId, addResp?.Status);
                 }
             }
 
@@ -137,11 +140,19 @@ public partial class MainViewModel
             _dialogs.ShowInfo(LocalizationSource.Get("SelectChannel"), LocalizationSource.Get("MenuChannels"));
             return;
         }
-        if (!int.TryParse(_dialogs.Prompt("ID пользователя для добавления", ""), out int userId) || userId <= 0)
+
+        string? input = _dialogs.Prompt("Username пользователя (например, @ivan_petrov)", "");
+        if (string.IsNullOrWhiteSpace(input)) return;
+
+        string normUsername = Validators.NormalizeUsername(input);
+        if (!Validators.ValidateUsername(normUsername))
+        {
+            _dialogs.ShowWarning("Некорректный Username: 3–32 символа (латиница a-z, цифры 0-9, _).", "Ошибка");
             return;
+        }
 
         var resp = await _network.AddChannelMemberAsync(new AddChannelMemberPayload
-        { ChannelId = channel.Id, UserId = userId });
+        { ChannelId = channel.Id, Username = normUsername });
         if (resp?.Status != "Ok")
         {
             _dialogs.ShowError($"Не удалось добавить участника: {ChatTexts.MapChannelError(resp?.Status)}", "Ошибка");
