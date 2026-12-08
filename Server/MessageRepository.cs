@@ -105,10 +105,14 @@ public sealed class MessageRepository : IMessageRepository
 
     public void UpdateMessageStatus(string messageId, string status, int receiverId)
     {
-        // статус меняет только получатель: чужой Ack не пометит сообщение Delivered/Read
+        // статус меняет только получатель: чужой Ack не пометит сообщение Delivered/Read;
+        // Read не откатывается обратно в Delivered при гонке Ack'ов
         using var conn = _factory.OpenConnection();
         var cmd = conn.CreateCommand();
-        cmd.CommandText = "UPDATE Messages SET Status = @status WHERE MessageId = @msgId AND ReceiverId = @receiver";
+        cmd.CommandText = @"
+            UPDATE Messages SET Status = @status
+            WHERE MessageId = @msgId AND ReceiverId = @receiver
+              AND (@status != 'Delivered' OR COALESCE(Status, '') != 'Read')";
         cmd.Parameters.AddWithValue("@status", status);
         cmd.Parameters.AddWithValue("@msgId", messageId);
         cmd.Parameters.AddWithValue("@receiver", receiverId);
@@ -325,7 +329,7 @@ public sealed class MessageRepository : IMessageRepository
         var cmd = conn.CreateCommand();
         cmd.CommandText = @"
             SELECT MessageId, SenderId, ChainIteration, Nonce, Ciphertext, Tag,
-                   ContentType, FileName, FileSize, Timestamp, DeletedAt
+                   ContentType, FileName, FileSize, Timestamp, DeletedAt, ReplyToMessageId
             FROM Messages
             WHERE ChannelId = @c AND (@before IS NULL OR Timestamp < @before)
             ORDER BY Timestamp DESC
@@ -349,7 +353,8 @@ public sealed class MessageRepository : IMessageRepository
                 FileName = reader.IsDBNull(7) ? null : reader.GetString(7),
                 FileSize = reader.GetInt64(8),
                 Timestamp = reader.GetString(9),
-                IsDeleted = !reader.IsDBNull(10)
+                IsDeleted = !reader.IsDBNull(10),
+                ReplyToMessageId = reader.IsDBNull(11) ? null : reader.GetString(11)
             });
         }
         bool hasMore = list.Count > 0 && HasOlderChannelMessages(conn, channelId, list[^1].Timestamp);

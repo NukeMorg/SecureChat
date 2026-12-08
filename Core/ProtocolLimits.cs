@@ -11,10 +11,10 @@ public static class ProtocolLimits
     public const int MaxMessageTextLength = 4000;
     /// <summary>Лимит шифртекста текстового сообщения в base64-символах (4 КБ UTF-8 + GCM-накладные).</summary>
     public const int MaxCipherBase64Text = 16_500;
-    /// <summary>Лимит шифртекста файлового сообщения в base64-символах (10 МБ + base64-накладные).</summary>
-    public const int MaxCipherBase64File = 14_000_000;
-    /// <summary>Максимальный размер вложения в байтах.</summary>
-    public const long MaxFileBytes = 10 * 1024 * 1024;
+    /// <summary>Лимит шифртекста файлового сообщения в base64-символах (25 МБ + base64-накладные).</summary>
+    public const int MaxCipherBase64File = 35_000_000;
+    /// <summary>Максимальный размер вложения в байтах (25 МБ).</summary>
+    public const long MaxFileBytes = 25 * 1024 * 1024;
 
     // ---------- Редактирование ----------
     /// <summary>Окно редактирования Direct-сообщения (сервер — жёсткая проверка, клиент — UX).</summary>

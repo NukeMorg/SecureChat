@@ -146,6 +146,7 @@ public partial class MainViewModel
                         Text = plainText,
                         ContentType = "Text",
                         Status = ChatTexts.MapStatusGlyph(hm.Status),
+                        RawStatus = hm.Status,
                         IsOutgoing = hm.SenderId == _clientId,
                         Timestamp = DateTime.Parse(hm.Timestamp, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind).ToLocalTime()
                     };
@@ -161,6 +162,7 @@ public partial class MainViewModel
                         FileSizeText = ChatTexts.FormatFileSize(hm.FileSize),
                         ContentType = "File",
                         Status = ChatTexts.MapStatusGlyph(hm.Status),
+                        RawStatus = hm.Status,
                         IsOutgoing = hm.SenderId == _clientId,
                         Timestamp = DateTime.Parse(hm.Timestamp, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind).ToLocalTime()
                     };
@@ -229,6 +231,16 @@ public partial class MainViewModel
                     _allChannelMessages[channel.Id] = new ObservableCollection<DialogMessage>();
                 CurrentMessages = _allChannelMessages[channel.Id];
 
+                if (!_channelCrypto.HasGroupKey(channel.Id))
+                {
+                    var joinResp = await _network.JoinChannelAsync(new JoinChannelPayload { ChannelId = channel.Id });
+                    if (joinResp?.Status == "Ok" && !_channelCrypto.HasGroupKey(channel.Id) && channel.IsOwner)
+                    {
+                        // Восстановление для каналов, созданных до сохранения ключа владельца на сервере
+                        await _channelKeys.RotateAsync(channel.Id);
+                    }
+                }
+
                 await CacheChannelMemberNamesAsync(channel.Id);
                 await EnsureChannelHistoryAsync(channel.Id);
                 UpdateChannelPermissions();
@@ -248,9 +260,12 @@ public partial class MainViewModel
                 if (_allDialogs[_currentContactId].Count == 0)
                     await LoadDirectHistoryAsync(contact.Id, loadMore: false);
 
-                // Read-статусы: диалог открыт — все входящие сообщения прочитаны
-                foreach (var m in _allDialogs[_currentContactId].Where(m => !m.IsOutgoing))
+                // Read-статусы: диалог открыт — все непрочитанные входящие сообщения помечаются Read
+                foreach (var m in _allDialogs[_currentContactId].Where(m => !m.IsOutgoing && m.RawStatus != "Read"))
+                {
+                    m.ApplyStatus("Read", ChatTexts.MapStatusGlyph("Read"));
                     await _network.AckAsync(new AckPayload { MessageId = m.Id, Status = "Read" });
+                }
 
                 UpdateChannelPermissions();
                 UpdateLoadMoreVisibility();

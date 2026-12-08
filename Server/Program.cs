@@ -48,8 +48,11 @@ public class Program
 
         builder.Services.AddSignalR(options =>
         {
-            // inline E2E-вложения: 10 МБ файл + base64-накладные расходы и метаданные
-            options.MaximumReceiveMessageSize = 20 * 1024 * 1024;
+            // inline E2E-вложения до 25 МБ + base64/JSON-накладные и увеличенный таймаут при медленной сети
+            options.MaximumReceiveMessageSize = 64 * 1024 * 1024;
+            options.ClientTimeoutInterval = TimeSpan.FromMinutes(2);
+            options.KeepAliveInterval = TimeSpan.FromSeconds(15);
+            options.HandshakeTimeout = TimeSpan.FromSeconds(30);
         });
 
         string baseUrl = builder.Configuration["Server:BaseUrl"] ?? "http://*:9000";

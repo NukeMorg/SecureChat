@@ -53,6 +53,10 @@
   <data name="MiChangeRole" xml:space="preserve"><value>Сменить роль выбранного...</value></data>
   <data name="MiAuditLog" xml:space="preserve"><value>Журнал аудита...</value></data>
   <data name="MiCreateChannel" xml:space="preserve"><value>Создать канал или группу...</value></data>
+  <data name="MiChannelMembers" xml:space="preserve"><value>Участники и роли...</value></data>
+  <data name="CmViewProfile" xml:space="preserve"><value>Профиль пользователя</value></data>
+  <data name="CmClearHistory" xml:space="preserve"><value>Очистить историю</value></data>
+  <data name="CmRemoveContact" xml:space="preserve"><value>Удалить из контактов</value></data>
   <data name="CreateChannelTooltip" xml:space="preserve"><value>Создать канал или группу</value></data>
   <data name="MiAddMember" xml:space="preserve"><value>Добавить участника...</value></data>
   <data name="MiRemoveMember" xml:space="preserve"><value>Удалить участника...</value></data>

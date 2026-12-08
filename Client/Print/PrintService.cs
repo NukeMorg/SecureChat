@@ -25,8 +25,18 @@ public class PrintService
         _userName = userName;
     }
 
-    /// <summary>Построение FlowDocument: шапка + строки + фон-водяной знак.</summary>
+    /// <summary>Построение FlowDocument: шапка + строки + фон-водяной знак (текст по умолчанию).</summary>
     public FlowDocument BuildDocument(string chatTitle, IReadOnlyList<ChatExportRow> rows, string? watermarkText)
+    {
+        var wm = string.IsNullOrEmpty(watermarkText)
+            ? null
+            : new WatermarkOptions { Enabled = true, Text = watermarkText };
+        return BuildDocument(chatTitle, rows, wm, resolvedText: watermarkText);
+    }
+
+    /// <summary>Построение FlowDocument с настраиваемым водяным знаком.</summary>
+    public FlowDocument BuildDocument(string chatTitle, IReadOnlyList<ChatExportRow> rows,
+        WatermarkOptions? watermark, string? resolvedText = null)
     {
         var culture = CultureInfo.CurrentCulture;
 
@@ -38,8 +48,12 @@ public class PrintService
             FontSize = 12
         };
 
-        if (!string.IsNullOrEmpty(watermarkText))
-            doc.Background = CreateWatermarkBrush(watermarkText);
+        if (watermark is { Enabled: true })
+        {
+            string text = resolvedText ?? watermark.ResolveText(_userName, chatTitle, DateTime.Now);
+            if (!string.IsNullOrWhiteSpace(text))
+                doc.Background = CreateWatermarkBrush(text, watermark);
+        }
 
         doc.Blocks.Add(new Paragraph(
             new Run($"SecureChat Enterprise — {chatTitle}"))
@@ -71,31 +85,37 @@ public class PrintService
         return doc;
     }
 
-    /// <summary>Диагональный водяной знак «Конфиденциально · …» на фоне каждой страницы.</summary>
-    private static Brush CreateWatermarkBrush(string text)
+    /// <summary>Настраиваемый водяной знак на фоне каждой страницы.</summary>
+    private static Brush CreateWatermarkBrush(string text, WatermarkOptions options)
     {
+        double fontSize = Math.Clamp(options.FontSize, 14, 96);
+        var formatted = new FormattedText(
+            text,
+            CultureInfo.CurrentCulture,
+            FlowDirection.LeftToRight,
+            new Typeface("Segoe UI"),
+            fontSize,
+            new SolidColorBrush(options.ResolveColor()),
+            1.25);
+
+        double tileW = Math.Max(360, formatted.Width + 90);
+        double tileH = Math.Max(260, formatted.Height + 180);
+        double cx = tileW / 2.0;
+        double cy = tileH / 2.0;
+
         var visual = new DrawingVisual();
         using (var ctx = visual.RenderOpen())
         {
-            var formatted = new FormattedText(
-                text,
-                CultureInfo.CurrentCulture,
-                FlowDirection.LeftToRight,
-                new Typeface("Segoe UI"),
-                42,
-                new SolidColorBrush(Color.FromArgb(28, 0x1E, 0x88, 0xE5)),
-                1.25);
-            ctx.PushTransform(new RotateTransform(-30, 200, 200));
-            ctx.DrawText(formatted, new Point(0, 200));
+            ctx.PushTransform(new RotateTransform(options.Angle, cx, cy));
+            ctx.DrawText(formatted, new Point((tileW - formatted.Width) / 2.0, (tileH - formatted.Height) / 2.0));
         }
 
-        var brush = new VisualBrush(visual)
+        return new VisualBrush(visual)
         {
             TileMode = TileMode.Tile,
-            Viewport = new Rect(0, 0, 420, 320),
+            Viewport = new Rect(0, 0, tileW, tileH),
             ViewportUnits = BrushMappingMode.Absolute,
             Opacity = 1
         };
-        return brush;
     }
 }

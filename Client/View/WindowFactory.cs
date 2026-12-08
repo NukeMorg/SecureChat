@@ -36,6 +36,15 @@ public class WindowFactory : IWindowFactory
     public ChannelCreationWindow CreateChannelCreation(IEnumerable<ContactItem> contacts) =>
         Owned(new ChannelCreationWindow(contacts, _services.GetRequiredService<IDialogService>()));
 
+    public ChannelMembersWindow CreateChannelMembers(ChannelItem channel, int selfUserId, bool isServerAdmin,
+        IEnumerable<ContactItem> contacts, Action? onMembershipChanged = null) =>
+        Owned(new ChannelMembersWindow(
+            channel, selfUserId, isServerAdmin, contacts,
+            _services.GetRequiredService<INetworkService>(),
+            _services.GetRequiredService<IChannelKeyService>(),
+            _services.GetRequiredService<IDialogService>(),
+            onMembershipChanged));
+
     public PasswordDialog CreatePasswordDialog() =>
         Owned(new PasswordDialog(_services.GetRequiredService<IDialogService>()));
 

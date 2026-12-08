@@ -68,9 +68,12 @@ public sealed class ChannelKeyService : IChannelKeyService
 
         foreach (var member in members.Members)
         {
-            if (member.UserId == selfUserId) continue; // свой ключ уже установлен
-            string? pubKey = await _publicKeys.ResolveAsync(member.UserId);
-            if (pubKey == null)
+            // Для себя тоже сохраняем RSA-обёрнутую копию ключа на сервере,
+            // чтобы восстановить GroupKey после перезапуска клиента через JoinChannel.
+            string? pubKey = member.UserId == selfUserId
+                ? session.PublicKeyPem
+                : await _publicKeys.ResolveAsync(member.UserId);
+            if (string.IsNullOrEmpty(pubKey))
             {
                 Log.Warning("Skip key delivery: no public key userId={UserId} channelId={ChannelId}",
                     member.UserId, channelId);

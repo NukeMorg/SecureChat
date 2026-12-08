@@ -55,11 +55,20 @@ public partial class MainWindow : Window
             MessagesListBox.SelectedItem = item.DataContext;
     }
 
-    /// <summary>Правый клик по строке чата/канала/группы — выбираем элемент для контекстного меню.</summary>
+    /// <summary>Правый клик по строке чата/канала/группы — выбираем элемент и подставляем подходящее контекстное меню.</summary>
     private void ChatListRow_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (sender is ListBoxItem item && item.DataContext is ContactItem or ChannelItem)
+        if (sender is not ListBoxItem item) return;
+        if (item.DataContext is ContactItem)
+        {
             ContactsListBox.SelectedItem = item.DataContext;
+            item.ContextMenu = (ContextMenu)FindResource("ContactListItemMenu");
+        }
+        else if (item.DataContext is ChannelItem)
+        {
+            ContactsListBox.SelectedItem = item.DataContext;
+            item.ContextMenu = (ContextMenu)FindResource("ChannelListItemMenu");
+        }
     }
 
     private void MessageTextBox_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -109,12 +118,10 @@ public partial class MainWindow : Window
             Log.Warning(ex, "Auto console output on print failed");
         }
 
-        string? watermark = options.UseWatermark
-            ? $"Конфиденциально · {_vm.UserName} · {DateTime.Now.ToString("g", CultureInfo.CurrentCulture)}"
-            : null;
+        var watermarkOptions = options.BuildWatermarkOptions();
 
         var service = new PrintService(_vm.UserName);
-        var doc = service.BuildDocument(chatTitle, rows, watermark);
+        var doc = service.BuildDocument(chatTitle, rows, watermarkOptions);
 
         if (options.StartPreview)
         {

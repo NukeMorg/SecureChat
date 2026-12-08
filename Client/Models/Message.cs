@@ -13,8 +13,30 @@ public class DialogMessage
     public string FilePath { get; set; } = "";
     public string ContentType { get; set; } = ""; // "Text" или "File"
     public string Status { get; set; } = "";
+    public string RawStatus { get; set; } = "";
     public bool IsOutgoing { get; set; }
+    public bool IsRead => RawStatus == "Read";
+    public Visibility StatusVisibility => IsOutgoing && !string.IsNullOrEmpty(Status)
+        ? Visibility.Visible
+        : Visibility.Collapsed;
     public DateTime Timestamp { get; set; }
+
+    /// <summary>Обновляет статус без отката (Sending → Sent/UserOffline → Delivered → Read).</summary>
+    public void ApplyStatus(string status, string? mappedGlyph = null)
+    {
+        if (StatusRank(status) < StatusRank(RawStatus)) return;
+        RawStatus = status;
+        Status = mappedGlyph ?? status;
+    }
+
+    private static int StatusRank(string status) => status switch
+    {
+        "Sending" => 0,
+        "Sent" or "UserOffline" => 1,
+        "Delivered" => 2,
+        "Read" => 3,
+        _ => -1
+    };
 
     // Каналы: имя отправителя над текстом (у Direct-сообщений пустое)
     public string SenderName { get; set; } = "";

@@ -29,9 +29,23 @@
             <MenuItem Header="Удалить" Command="{Binding DeleteMessageCommand}"/>
         </ContextMenu>
 
-        <!-- Контекстное меню чата / канала / группы: DataContext через PlacementTarget.Tag = ViewModel -->
-        <ContextMenu x:Key="ChatListItemMenu"
+        <!-- Контекстное меню обычного личного чата (без «Выйти»): DataContext через PlacementTarget.Tag = ViewModel -->
+        <ContextMenu x:Key="ContactListItemMenu"
                      DataContext="{Binding PlacementTarget.Tag, RelativeSource={RelativeSource Self}}">
+            <MenuItem Header="{Binding [CmViewProfile], Source={x:Static local:LocalizationSource.Instance}}"
+                      Command="{Binding ShowSelectedProfileCommand}"/>
+            <MenuItem Header="{Binding [CmClearHistory], Source={x:Static local:LocalizationSource.Instance}}"
+                      Command="{Binding ClearContactHistoryCommand}"/>
+            <MenuItem Header="{Binding [CmRemoveContact], Source={x:Static local:LocalizationSource.Instance}}"
+                      Command="{Binding RemoveContactOnlyCommand}"/>
+        </ContextMenu>
+
+        <!-- Контекстное меню канала / группы: DataContext через PlacementTarget.Tag = ViewModel -->
+        <ContextMenu x:Key="ChannelListItemMenu"
+                     DataContext="{Binding PlacementTarget.Tag, RelativeSource={RelativeSource Self}}">
+            <MenuItem Header="{Binding [MiChannelMembers], Source={x:Static local:LocalizationSource.Instance}}"
+                      Command="{Binding ManageChannelMembersCommand}"/>
+            <Separator/>
             <MenuItem Header="{Binding [CmLeaveChat], Source={x:Static local:LocalizationSource.Instance}}"
                       Command="{Binding ExitChatCommand}"/>
             <MenuItem Header="{Binding [CmLeaveAndDeleteChat], Source={x:Static local:LocalizationSource.Instance}}"
@@ -180,6 +194,9 @@
             <MenuItem Header="{Binding [MenuChannels], Source={x:Static local:LocalizationSource.Instance}}">
                 <MenuItem Header="{Binding [MiCreateChannel], Source={x:Static local:LocalizationSource.Instance}}"
                           Command="{Binding CreateChannelCommand}"/>
+                <MenuItem Header="{Binding [MiChannelMembers], Source={x:Static local:LocalizationSource.Instance}}"
+                          Command="{Binding ManageChannelMembersCommand}"
+                          Visibility="{Binding IsChannelSelected, Converter={StaticResource BoolToVisibilityConverter}}"/>
                 <MenuItem Header="{Binding [MiAddMember], Source={x:Static local:LocalizationSource.Instance}}"
                           Command="{Binding AddChannelMemberCommand}"
                           Visibility="{Binding CanManageSelectedChannel, Converter={StaticResource BoolToVisibilityConverter}}"/>
@@ -229,29 +246,46 @@
                     </StackPanel>
 
                     <!-- Единое поле поиска по имени/username и добавления контакта по @username + Enter -->
-                    <Grid Grid.Row="1" Margin="5,2,5,8">
-                        <TextBox x:Name="SearchAndAddTextBox" Height="28" Padding="6,4"
-                                 Background="{DynamicResource InputAreaBackground}" Foreground="{DynamicResource ForegroundColor}"
-                                 BorderBrush="{DynamicResource StatusForeground}"
-                                 Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}">
-                            <TextBox.InputBindings>
-                                <KeyBinding Command="{Binding AddContactFromSearchCommand}" Key="Enter"/>
-                            </TextBox.InputBindings>
-                        </TextBox>
-                        <TextBlock Text="{Binding [SearchContactHint], Source={x:Static local:LocalizationSource.Instance}}" IsHitTestVisible="False" Margin="8,6,0,0"
-                                   Foreground="{DynamicResource StatusForeground}" FontSize="12">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="Visibility" Value="Collapsed"/>
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding Text, ElementName=SearchAndAddTextBox}" Value="">
-                                            <Setter Property="Visibility" Value="Visible"/>
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                    </Grid>
+                    <Border Grid.Row="1" Margin="5,2,5,8" CornerRadius="15" Height="30" Padding="8,0"
+                            Background="{DynamicResource InputAreaBackground}" BorderThickness="1">
+                        <Border.Style>
+                            <Style TargetType="Border">
+                                <Setter Property="BorderBrush" Value="{DynamicResource StatusForeground}"/>
+                                <Style.Triggers>
+                                    <Trigger Property="IsMouseOver" Value="True">
+                                        <Setter Property="BorderBrush" Value="#FF1E88E5"/>
+                                    </Trigger>
+                                    <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                        <Setter Property="BorderBrush" Value="#FF1E88E5"/>
+                                    </Trigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Border.Style>
+                        <Grid>
+                            <TextBox x:Name="SearchAndAddTextBox" Padding="2,0"
+                                     Background="Transparent" Foreground="{DynamicResource ForegroundColor}"
+                                     BorderThickness="0" VerticalContentAlignment="Center"
+                                     Text="{Binding SearchQuery, UpdateSourceTrigger=PropertyChanged}">
+                                <TextBox.InputBindings>
+                                    <KeyBinding Command="{Binding AddContactFromSearchCommand}" Key="Enter"/>
+                                </TextBox.InputBindings>
+                            </TextBox>
+                            <TextBlock Text="{Binding [SearchContactHint], Source={x:Static local:LocalizationSource.Instance}}"
+                                       IsHitTestVisible="False" Margin="4,0,0,0" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource StatusForeground}" FontSize="12">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Text, ElementName=SearchAndAddTextBox}" Value="">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Grid>
+                    </Border>
 
                     <!-- Единый список: контакты + каналы (шаблон выбирается по типу элемента) -->
                     <ListBox x:Name="ContactsListBox" Grid.Row="2"
@@ -264,8 +298,28 @@
                             <Style TargetType="ListBoxItem">
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
                                 <Setter Property="Background" Value="Transparent"/>
+                                <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
                                 <Setter Property="Tag" Value="{Binding DataContext, RelativeSource={RelativeSource AncestorType=ListBox}}"/>
-                                <Setter Property="ContextMenu" Value="{StaticResource ChatListItemMenu}"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <Border x:Name="ItemBorder" Background="Transparent"
+                                                    BorderBrush="Transparent" BorderThickness="1"
+                                                    CornerRadius="6" Margin="1">
+                                                <ContentPresenter/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsMouseOver" Value="True">
+                                                    <Setter TargetName="ItemBorder" Property="Background" Value="#1A1E88E5"/>
+                                                </Trigger>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter TargetName="ItemBorder" Property="Background" Value="#2B1E88E5"/>
+                                                    <Setter TargetName="ItemBorder" Property="BorderBrush" Value="#881E88E5"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
                                 <EventSetter Event="PreviewMouseRightButtonDown" Handler="ChatListRow_PreviewMouseRightButtonDown"/>
                             </Style>
                         </ListBox.ItemContainerStyle>
@@ -316,14 +370,28 @@
                 <!-- Строка поиска по выбранному чату (Ctrl+F) -->
                 <Border Grid.Row="0" x:Name="ChatSearchBar"
                         Visibility="{Binding IsChatSearchVisible, Converter={StaticResource BoolToVisibilityConverter}}"
-                        Background="{DynamicResource InputAreaBackground}" CornerRadius="8" Padding="6" Margin="0,0,0,5">
+                        Background="{DynamicResource InputAreaBackground}" CornerRadius="15" BorderThickness="1"
+                        Padding="10,4" Margin="0,0,0,5">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="BorderBrush" Value="{DynamicResource StatusForeground}"/>
+                            <Style.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter Property="BorderBrush" Value="#FF1E88E5"/>
+                                </Trigger>
+                                <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                                    <Setter Property="BorderBrush" Value="#FF1E88E5"/>
+                                </Trigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
                             <ColumnDefinition Width="Auto"/>
                             <ColumnDefinition Width="Auto"/>
                         </Grid.ColumnDefinitions>
-                        <TextBox x:Name="ChatSearchBox" Height="26" Padding="6,3" FontSize="12" BorderThickness="0"
+                        <TextBox x:Name="ChatSearchBox" Height="24" Padding="2,0" FontSize="12" BorderThickness="0"
                                  Background="Transparent" Foreground="{DynamicResource ForegroundColor}"
                                  VerticalContentAlignment="Center"
                                  Text="{Binding ChatSearchQuery, UpdateSourceTrigger=PropertyChanged}">
@@ -332,6 +400,19 @@
                                 <KeyBinding Command="{Binding CloseChatSearchCommand}" Key="Escape"/>
                             </TextBox.InputBindings>
                         </TextBox>
+                        <TextBlock IsHitTestVisible="False" Text="Поиск по сообщениям..." Margin="4,0,0,0"
+                                   VerticalAlignment="Center" FontSize="12" Foreground="{DynamicResource StatusForeground}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Text, ElementName=ChatSearchBox}" Value="">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
                         <TextBlock x:Name="ChatSearchCount" Grid.Column="1" Margin="8,0" VerticalAlignment="Center"
                                    FontSize="11" Foreground="{DynamicResource StatusForeground}"
                                    Text="{Binding ChatSearchCount}"/>
@@ -352,11 +433,26 @@
                             <Style TargetType="ListBoxItem">
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
                                 <Setter Property="Background" Value="Transparent"/>
+                                <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
                                 <!-- DataContext контекстного меню = ViewModel (через Tag строки) -->
                                 <Setter Property="Tag" Value="{Binding DataContext, RelativeSource={RelativeSource AncestorType=ListBox}}"/>
                                 <!-- меню объявлено в ресурсах окна: события внутри Setter.Value
                                      компилируются некорректно (IStyleConnector → InvalidCastException) -->
                                 <Setter Property="ContextMenu" Value="{StaticResource MessageRowMenu}"/>
+                                <Setter Property="Template">
+                                    <Setter.Value>
+                                        <ControlTemplate TargetType="ListBoxItem">
+                                            <Border x:Name="MsgRowBd" Background="Transparent" CornerRadius="8">
+                                                <ContentPresenter/>
+                                            </Border>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsSelected" Value="True">
+                                                    <Setter TargetName="MsgRowBd" Property="Background" Value="#1A1E88E5"/>
+                                                </Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Setter.Value>
+                                </Setter>
                                 <EventSetter Event="PreviewMouseRightButtonDown" Handler="MessageRow_PreviewMouseRightButtonDown"/>
                             </Style>
                         </ListBox.ItemContainerStyle>
@@ -394,9 +490,22 @@
                                             </StackPanel>
                                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,4,0,0">
                                                 <TextBlock Text="{Binding Timestamp, StringFormat={}{0:HH:mm}}" FontSize="10"
-                                                            Foreground="{DynamicResource TimestampForeground}" Margin="0,0,4,0"/>
+                                                           Foreground="{DynamicResource TimestampForeground}" Margin="0,0,4,0" VerticalAlignment="Center"/>
                                                 <TextBlock Text="{Binding EditedMark}" FontSize="9"
-                                                           Foreground="{DynamicResource StatusForeground}"/>
+                                                           Foreground="{DynamicResource StatusForeground}" Margin="0,0,4,0" VerticalAlignment="Center"/>
+                                                <TextBlock Text="{Binding Status}" FontSize="11" FontWeight="SemiBold"
+                                                           Visibility="{Binding StatusVisibility}" VerticalAlignment="Center">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="{DynamicResource UnreadReceiptColor}"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsRead}" Value="True">
+                                                                    <Setter Property="Foreground" Value="{DynamicResource ReadReceiptColor}"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
                                             </StackPanel>
                                         </StackPanel>
                                     </Border>
@@ -448,9 +557,29 @@
                                  Text="{Binding MessageText, UpdateSourceTrigger=PropertyChanged}"
                                  PreviewKeyDown="MessageTextBox_PreviewKeyDown"/>
                         <Button Grid.Column="2" Content="➤" Command="{Binding SendTextCommand}"
-                                Background="#FF1E88E5" Foreground="White" BorderThickness="0"
-                                Width="40" Height="40" FontSize="18" Margin="5"
-                                ToolTip="{Binding [SendTooltip], Source={x:Static local:LocalizationSource.Instance}}"/>
+                                Width="40" Height="40" Margin="5" BorderThickness="0" Cursor="Hand"
+                                ToolTip="{Binding [SendTooltip], Source={x:Static local:LocalizationSource.Instance}}">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="Bd" Background="#FF1E88E5" CornerRadius="20">
+                                        <TextBlock Text="➤" FontSize="17" Foreground="White"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                   Margin="2,0,0,0"/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Bd" Property="Background" Value="#FF1976D2"/>
+                                        </Trigger>
+                                        <Trigger Property="IsPressed" Value="True">
+                                            <Setter TargetName="Bd" Property="Background" Value="#FF1565C0"/>
+                                        </Trigger>
+                                        <Trigger Property="IsEnabled" Value="False">
+                                            <Setter TargetName="Bd" Property="Background" Value="#FF90A4AE"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Button.Template>
+                        </Button>
                         <!-- Подсказка для читателей канала-трансляции (ввод заблокирован) -->
                         <TextBlock Grid.Column="1" Text="{Binding [ChannelReadOnlyHint], Source={x:Static local:LocalizationSource.Instance}}"
                                    IsHitTestVisible="False" Margin="10,0" TextWrapping="Wrap"

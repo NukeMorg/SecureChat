@@ -58,6 +58,7 @@ public partial class MainViewModel : ObservableObject
 
     // Отписки от сетевых событий (смена аккаунта/закрытие окна)
     private readonly List<Action> _networkUnsubscribers = new();
+    private bool _isSwitchedOut;
 
     // ----- Сессия (заполняется из ISessionContext при входе) -----
     private readonly UserSession _session;
@@ -100,6 +101,8 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private bool _canPostToSelected = true;
     /// <summary>Выбранный чат — канал-трансляция без права публикации (показ подсказки вместо поля ввода).</summary>
     [ObservableProperty] private bool _isChannelReadOnly;
+    /// <summary>Выбран канал или группа (для отображения пункта управления участниками).</summary>
+    [ObservableProperty] private bool _isChannelSelected;
 
     /// <summary>Единый список чатов (Telegram-style): контакты + каналы.</summary>
     [ObservableProperty] private CompositeCollection _chatList = new();
@@ -184,7 +187,9 @@ public partial class MainViewModel : ObservableObject
     {
         Log.Information("Closing MainWindow userId={UserId}", _clientId);
         Detach();
-        if (!_network.IsConnected) return; // сессия уже завершена (например, смена аккаунта)
+        // При смене аккаунта/пароля старое окно закрывается уже ПОСЛЕ входа в новую сессию:
+        // закрытие не должно рвать и разлогинивать новое подключение в синглтоне INetworkService.
+        if (_isSwitchedOut || !_network.IsConnected) return;
         // «Запомнить меня»: сессия сохраняется — автологин по сохранённому JWT
         // при следующем запуске (Hello-рукопожатие). Без него — отзыв сессии на сервере.
         bool rememberMe = _config.ReadSavedCredentials()?.RememberMe == true;
@@ -231,6 +236,8 @@ public partial class MainViewModel : ObservableObject
         Action onConnected = () => RunOnUi(async () =>
         {
             UpdateConnectionStatus(true);
+            var contacts = await _network.GetContactsAsync();
+            if (contacts != null) ApplyContactList(contacts);
             await RefreshChannelsAsync();
         });
         Sub(() => _network.OnConnected += onConnected, () => _network.OnConnected -= onConnected);
@@ -354,6 +361,48 @@ public partial class MainViewModel : ObservableObject
             Log.ForContext("Audit", true).Information("AUDIT {Action} userId={UserId} newName={NewName}",
                 "ProfileUpdate", _clientId, _userName);
         }
+    }
+
+    // ---------- Действия по ПКМ: личный чат и канал/группа ----------
+
+    [RelayCommand]
+    private async Task ClearContactHistoryAsync()
+    {
+        if (SelectedChat is not ContactItem contact) return;
+        if (!_dialogs.ConfirmWarning(
+            $"Очистить историю переписки с {contact.Name} ({contact.UsernameTag})?\nКонтакт останется в списке, сообщения будут удалены.",
+            "Очистить историю"))
+            return;
+
+        var resp = await _network.ClearDirectHistoryAsync(new ClearDirectHistoryPayload { ContactId = contact.Id });
+        if (resp?.Status != "Ok")
+        {
+            _dialogs.ShowError($"Не удалось очистить историю: {ChatTexts.MapAdminError(resp?.Status)}", "Ошибка");
+            return;
+        }
+
+        if (_allDialogs.TryGetValue(contact.Id, out var col))
+            col.Clear();
+        _directHasMore.Remove(contact.Id);
+        _oldestDirectTimestamp.Remove(contact.Id);
+        if (_currentContactId == contact.Id)
+            IsLoadMoreVisible = false;
+    }
+
+    [RelayCommand]
+    private async Task RemoveContactOnlyAsync()
+    {
+        if (SelectedChat is not ContactItem contact) return;
+        if (!_dialogs.Confirm($"Удалить {contact.Name} ({contact.UsernameTag}) из списка контактов?", "Удалить из контактов"))
+            return;
+
+        var resp = await _network.RemoveContactAsync(new RemoveContactPayload { ContactId = contact.Id, DeleteHistory = false });
+        if (resp?.Status != "Ok")
+        {
+            _dialogs.ShowError($"Не удалось удалить контакт: {ChatTexts.MapAdminError(resp?.Status)}", "Ошибка");
+            return;
+        }
+        RemoveContactLocally(contact.Id, clearMessages: false);
     }
 
     // ---------- Выход и удаление чата / канала / группы (ПКМ по списку) ----------

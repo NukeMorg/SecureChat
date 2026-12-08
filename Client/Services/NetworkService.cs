@@ -91,6 +91,10 @@ public class NetworkService : INetworkService
                 })
                 .Build();
 
+            _hub.ServerTimeout = TimeSpan.FromMinutes(2);
+            _hub.KeepAliveInterval = TimeSpan.FromSeconds(15);
+            _hub.HandshakeTimeout = TimeSpan.FromSeconds(30);
+
             RegisterHandlers();
             _hub.Reconnected += OnHubReconnected;
             _hub.Closed += OnHubClosed;
@@ -170,6 +174,9 @@ public class NetworkService : INetworkService
 
     public Task<SimpleStatusPayload?> RemoveContactAsync(RemoveContactPayload payload) =>
         InvokeWithResultAsync("RemoveContact", payload);
+
+    public Task<SimpleStatusPayload?> ClearDirectHistoryAsync(ClearDirectHistoryPayload payload) =>
+        InvokeWithResultAsync("ClearDirectHistory", payload);
 
     public Task UpdateProfileAsync(UpdateProfilePayload payload) => InvokeAsync("UpdateProfile", payload);
 

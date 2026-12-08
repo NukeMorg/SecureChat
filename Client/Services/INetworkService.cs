@@ -62,6 +62,7 @@ public interface INetworkService
     Task<UserInfoResponsePayload?> GetUserInfoAsync(GetUserInfoPayload payload);
     Task<AddContactResponsePayload?> AddContactAsync(AddContactPayload payload);
     Task<SimpleStatusPayload?> RemoveContactAsync(RemoveContactPayload payload);
+    Task<SimpleStatusPayload?> ClearDirectHistoryAsync(ClearDirectHistoryPayload payload);
     Task UpdateProfileAsync(UpdateProfilePayload payload);
 
     // ---------- Администрирование и профиль ----------

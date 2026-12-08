@@ -29,6 +29,7 @@ public static class ChatTexts
         "InvalidReason" => "Некорректная причина блокировки.",
         "InvalidRole" => "Недопустимая роль.",
         "WrongPassword" => "Текущий пароль неверен.",
+        "SamePassword" => "Новый пароль должен отличаться от текущего.",
         "WeakPassword" => "Пароль: минимум 8 символов, хотя бы одна буква и одна цифра.",
         "EditWindowExpired" => "Срок редактирования истёк (15 минут).",
         "NotSupported" => "Редактирование доступно только в личных чатах.",
@@ -54,13 +55,12 @@ public static class ChatTexts
         _ => "ошибка сервера."
     };
 
-    /// <summary>Глифы статусов доставки: Sent → Delivered → Read.</summary>
+    /// <summary>Глифы статусов доставки в стиле Telegram: Sent → ✓, Delivered → ✓✓ (серые), Read → ✓✓ (акцентные).</summary>
     public static string MapStatusGlyph(string status) => status switch
     {
-        "Sent" => "✓",
-        "Delivered" => "✓✓",
-        "Read" => "✓✓✓",
-        "UserOffline" => "✗ офлайн",
+        "Sending" => "◷",
+        "Sent" or "UserOffline" => "✓",
+        "Delivered" or "Read" => "✓✓",
         _ => status
     };
 

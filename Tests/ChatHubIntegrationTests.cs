@@ -713,4 +713,37 @@ public class ChatHubIntegrationTests : IAsyncLifetime
         Assert.Equal("Ok", deleteResp.Status);
         Assert.False(_channels.ChannelExists(chId));
     }
+
+    // 12. Смена пароля на тот же → SamePassword (сессия остаётся валидной); очистка истории сохраняет контакт
+    [Fact]
+    public async Task ChangePassword_SamePassword_Rejected_And_ClearDirectHistory_KeepsContact()
+    {
+        var (aliceId, _, aliceToken) = RegisterAndIssue("cp-alice@test.local", "Pass1234!", "Alice", "PKA", username: "cp_alice");
+        var (bobId, _, _) = RegisterAndIssue("cp-bob@test.local", "Pass1234!", "Bob", "PKB", username: "cp_bob");
+
+        await using var client = CreateConnection();
+        await client.StartAsync();
+        await client.InvokeAsync<HelloResponsePayload>("Hello", new HelloPayload { Token = aliceToken });
+
+        // Попытка сменить пароль на тот же
+        var sameResp = await client.InvokeAsync<SimpleStatusPayload>(
+            "ChangePassword", new ChangePasswordPayload { CurrentPassword = "Pass1234!", NewPassword = "Pass1234!" });
+        Assert.Equal("SamePassword", sameResp.Status);
+        Assert.NotNull(_sessions.Validate(aliceToken));
+
+        // Очистка истории без удаления контакта
+        _users.AddContact(aliceId, bobId);
+        var messages = new MessageRepository(_factory);
+        messages.SaveMessage("clr-1", aliceId, bobId, "ek", "n", "ct", "tag", "Text", null, 0, null);
+
+        var clrResp = await client.InvokeAsync<SimpleStatusPayload>(
+            "ClearDirectHistory", new ClearDirectHistoryPayload { ContactId = bobId });
+        Assert.Equal("Ok", clrResp.Status);
+
+        var contacts = await client.InvokeAsync<ContactListPayload>("GetContacts");
+        Assert.Contains(contacts.Contacts, c => c.Id == bobId);
+        var histResp = await client.InvokeAsync<HistoryResponsePayload>(
+            "GetHistory", new GetHistoryRequestPayload { ContactId = bobId, Limit = 50 });
+        Assert.Empty(histResp.Messages);
+    }
 }

@@ -13,4 +13,6 @@
     <!-- Новые цвета для текста сообщений -->
     <SolidColorBrush x:Key="MessageTextForeground" Color="Black"/>
     <SolidColorBrush x:Key="FilePathForeground" Color="#FF0D47A1"/>
+    <SolidColorBrush x:Key="UnreadReceiptColor" Color="#FF757575"/>
+    <SolidColorBrush x:Key="ReadReceiptColor" Color="#FF1E88E5"/>
 </ResourceDictionary>

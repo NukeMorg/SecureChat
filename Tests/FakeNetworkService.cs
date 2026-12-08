@@ -134,6 +134,8 @@ public sealed class FakeNetworkService : INetworkService
         Task.FromResult<AddContactResponsePayload?>(null);
     public Task<SimpleStatusPayload?> RemoveContactAsync(RemoveContactPayload payload) =>
         Task.FromResult<SimpleStatusPayload?>(new SimpleStatusPayload { Status = "Ok" });
+    public Task<SimpleStatusPayload?> ClearDirectHistoryAsync(ClearDirectHistoryPayload payload) =>
+        Task.FromResult<SimpleStatusPayload?>(new SimpleStatusPayload { Status = "Ok" });
     public Task UpdateProfileAsync(UpdateProfilePayload payload) => Task.CompletedTask;
 
     // ---------- Администрирование и профиль ----------

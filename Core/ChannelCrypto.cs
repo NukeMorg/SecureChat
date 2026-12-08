@@ -50,6 +50,13 @@ public class ChannelCrypto
         lock (_lock)
         {
             long current = _keyVersions.TryGetValue(channelId, out var v) ? v : -1;
+            if (version >= 0 && version == current &&
+                _groupKeys.TryGetValue(channelId, out var existing) &&
+                existing.AsSpan().SequenceEqual(groupKey))
+            {
+                return current;
+            }
+
             long effective = version > current ? version : current + 1;
             _groupKeys[channelId] = (byte[])groupKey.Clone();
             _keyVersions[channelId] = effective;
@@ -164,6 +171,27 @@ public class ChannelCrypto
             for (long i = 0; i < iteration; i++)
                 chainKey = AdvanceChain(chainKey);
             return DeriveMessageKey(chainKey);
+        }
+    }
+
+    /// <summary>
+    /// Сдвигает курсор ratchet вперёд (до iteration + 1), если текущий курсор ниже —
+    /// чтобы после перезапуска и загрузки истории следующие сообщения не повторяли
+    /// старые значения ChainIteration.
+    /// </summary>
+    public void AdvanceCursorPast(string channelId, int senderId, long iteration)
+    {
+        if (iteration < 0 || iteration >= MaxCatchUpIterations) return;
+        lock (_lock)
+        {
+            if (!_groupKeys.TryGetValue(channelId, out var groupKey)) return;
+            var state = GetOrInitRatchet(channelId, senderId, groupKey);
+            long target = iteration + 1;
+            while (state.NextIteration < target)
+            {
+                state.ChainKey = AdvanceChain(state.ChainKey);
+                state.NextIteration++;
+            }
         }
     }
 

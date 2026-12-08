@@ -27,12 +27,20 @@ public partial class MainViewModel
     {
         var list = await _network.GetChannelsAsync();
         if (list == null) return;
+
+        string? selectedChannelId = (SelectedChat as ChannelItem)?.Id;
         _channels.Clear();
         foreach (var c in list.Channels)
         {
             string ownerText = string.IsNullOrWhiteSpace(c.OwnerUsername)
                 ? c.OwnerDisplayName
                 : $"{c.OwnerDisplayName} (@{c.OwnerUsername})";
+            string roleSuffix = c.MyRole switch
+            {
+                "Owner" => " · вы: владелец",
+                "Admin" => " · вы: админ",
+                _ => ""
+            };
             _channels.Add(new ChannelItem
             {
                 Id = c.Id,
@@ -41,10 +49,24 @@ public partial class MainViewModel
                 IsOwner = c.OwnerId == _clientId,
                 Type = c.Type,
                 MyRole = c.MyRole,
-                Subtitle = $"{ChannelKindLabel(c.Type)} · {c.MembersCount} участн. · владелец: {ownerText}"
+                Subtitle = $"{ChannelKindLabel(c.Type)} · {c.MembersCount} участн. · владелец: {ownerText}{roleSuffix}"
             });
         }
+
+        if (selectedChannelId != null)
+        {
+            var match = _channels.FirstOrDefault(c => c.Id == selectedChannelId);
+            if (match != null) SelectedChat = match;
+        }
         UpdateChannelPermissions();
+
+        // Восстанавливаем GroupKey для каналов/групп после перезапуска клиента,
+        // чтобы расшифровка истории и входящих сообщений работала сразу.
+        foreach (var c in list.Channels)
+        {
+            if (!_channelCrypto.HasGroupKey(c.Id))
+                await _network.JoinChannelAsync(new JoinChannelPayload { ChannelId = c.Id });
+        }
     }
 
     /// <summary>Подпись вида чата для списка: «Канал» (трансляция) или «Группа».</summary>
@@ -70,6 +92,7 @@ public partial class MainViewModel
         if (channel == null)
         {
             // Direct-чат: писать может всегда, канальное управление не применимо
+            IsChannelSelected = false;
             CanPostToSelected = true;
             IsChannelReadOnly = false;
             CanManageSelectedChannel = false;
@@ -78,6 +101,7 @@ public partial class MainViewModel
         }
 
         bool serverAdmin = _role == "Admin";
+        IsChannelSelected = true;
         CanPostToSelected = channel.CanPost;
         IsChannelReadOnly = !channel.CanPost;
         CanManageSelectedChannel = channel.IsChannelManager || serverAdmin;
@@ -85,7 +109,38 @@ public partial class MainViewModel
     }
 
     [RelayCommand]
-    private async Task RefreshChannelsListAsync() => await RefreshChannelsAsync();
+    private async Task RefreshChannelsListAsync()
+    {
+        if (!_network.IsConnected)
+        {
+            _dialogs.ShowWarning("Нет подключения к серверу. Выполните переподключение (Ctrl+Shift+R).", "Сервер");
+            return;
+        }
+        await RefreshChannelsAsync();
+    }
+
+    [RelayCommand]
+    private void ManageChannelMembers()
+    {
+        var channel = GetSelectedChannel();
+        if (channel == null)
+        {
+            _dialogs.ShowInfo(LocalizationSource.Get("SelectChannel"), LocalizationSource.Get("MenuChannels"));
+            return;
+        }
+
+        var dlg = _windows.CreateChannelMembers(
+            channel,
+            _clientId,
+            _role == "Admin",
+            _contacts,
+            () => RunOnUi(() =>
+            {
+                InvalidateChannelMembersCache(channel.Id);
+                _ = RefreshChannelsAsync();
+            }));
+        dlg.ShowDialog();
+    }
 
     [RelayCommand]
     private async Task CreateChannelAsync()
@@ -99,9 +154,6 @@ public partial class MainViewModel
         var resp = await _network.CreateChannelAsync(new CreateChannelPayload { Name = name, Type = dialog.ChannelType });
         if (resp?.Status == "Ok")
         {
-            // Owner генерирует GroupKey локально
-            _channelCrypto.SetGroupKey(resp.ChannelId, _crypto.GenerateSessionKey());
-
             // Добавляем выбранных участников по Username
             foreach (string memberUsername in selectedMembers)
             {
@@ -117,10 +169,11 @@ public partial class MainViewModel
                 }
             }
 
-            if (selectedMembers.Count > 0)
-            {
-                await _channelKeys.RotateAsync(resp.ChannelId);
-            }
+            // Генерируем GroupKey, доставляем участникам и сохраняем копию владельца на сервере
+            // (даже при 0 приглашённых участников — иначе ключ теряется после перезапуска).
+            long? rotatedVersion = await _channelKeys.RotateAsync(resp.ChannelId);
+            if (rotatedVersion == null && !_channelCrypto.HasGroupKey(resp.ChannelId))
+                _channelCrypto.SetGroupKey(resp.ChannelId, _crypto.GenerateSessionKey());
 
             await RefreshChannelsAsync();
             var created = _channels.FirstOrDefault(c => c.Id == resp.ChannelId);
@@ -185,16 +238,25 @@ public partial class MainViewModel
     [RelayCommand]
     private async Task RemoveChannelMemberAsync()
     {
-        if (SelectedChat is not ChannelItem channel)
+        var channel = GetSelectedChannel();
+        if (channel == null)
         {
             _dialogs.ShowInfo(LocalizationSource.Get("SelectChannel"), LocalizationSource.Get("MenuChannels"));
             return;
         }
-        if (!int.TryParse(_dialogs.Prompt("ID пользователя для удаления", ""), out int userId) || userId <= 0)
+
+        string? input = _dialogs.Prompt("Username (@user) или ID участника для удаления", "");
+        if (string.IsNullOrWhiteSpace(input)) return;
+
+        int? userId = await ResolveChannelMemberIdAsync(channel.Id, input);
+        if (userId == null)
+        {
+            _dialogs.ShowWarning("Участник не найден в этом чате.", "Ошибка");
             return;
+        }
 
         var resp = await _network.RemoveChannelMemberAsync(new RemoveChannelMemberPayload
-        { ChannelId = channel.Id, UserId = userId });
+        { ChannelId = channel.Id, UserId = userId.Value });
         if (resp?.Status != "Ok")
         {
             _dialogs.ShowError($"Не удалось удалить участника: {ChatTexts.MapChannelError(resp?.Status)}", "Ошибка");
@@ -212,46 +274,76 @@ public partial class MainViewModel
     [RelayCommand]
     private async Task AppointChannelAdminAsync()
     {
-        await SetChannelMemberRoleAsync("Admin", "ID пользователя для назначения админом");
+        await SetChannelMemberRoleAsync("Admin", "Username (@user) или ID участника для назначения админом");
     }
 
     [RelayCommand]
     private async Task RevokeChannelAdminAsync()
     {
-        await SetChannelMemberRoleAsync("Member", "ID пользователя для снятия админа");
+        await SetChannelMemberRoleAsync("Member", "Username (@user) или ID участника для снятия админа");
     }
 
     /// <summary>Назначение/снятие админа канала. Состав участников не меняется — ротация ключа не требуется.</summary>
     private async Task SetChannelMemberRoleAsync(string role, string prompt)
     {
-        if (SelectedChat is not ChannelItem channel)
+        var channel = GetSelectedChannel();
+        if (channel == null)
         {
             _dialogs.ShowInfo(LocalizationSource.Get("SelectChannel"), LocalizationSource.Get("MenuChannels"));
             return;
         }
-        if (!int.TryParse(_dialogs.Prompt(prompt, ""), out int userId) || userId <= 0)
+
+        string? input = _dialogs.Prompt(prompt, "");
+        if (string.IsNullOrWhiteSpace(input)) return;
+
+        int? userId = await ResolveChannelMemberIdAsync(channel.Id, input);
+        if (userId == null)
+        {
+            _dialogs.ShowWarning("Участник не найден в этом чате.", "Ошибка");
             return;
+        }
 
         var resp = await _network.SetChannelMemberRoleAsync(new SetChannelMemberRolePayload
-        { ChannelId = channel.Id, UserId = userId, Role = role });
+        { ChannelId = channel.Id, UserId = userId.Value, Role = role });
         if (resp?.Status != "Ok")
         {
             _dialogs.ShowError($"Не удалось изменить роль участника: {ChatTexts.MapChannelError(resp?.Status)}", "Ошибка");
             return;
         }
 
-        // своё событие ChannelMemberRoleChanged придёт всем, включая нас (Clients.Group) — кэш обновится там
         InvalidateChannelMembersCache(channel.Id);
+        await RefreshChannelsAsync();
+        _dialogs.ShowInfo(
+            role == "Admin" ? "Участник назначен администратором." : "Права администратора сняты.",
+            "Каналы");
+    }
+
+    /// <summary>Разрешает участника канала по числовому ID или @username.</summary>
+    private async Task<int?> ResolveChannelMemberIdAsync(string channelId, string input)
+    {
+        string trimmed = input.Trim();
+        if (int.TryParse(trimmed, out int numericId) && numericId > 0)
+            return numericId;
+
+        string norm = Validators.NormalizeUsername(trimmed);
+        if (string.IsNullOrEmpty(norm)) return null;
+
+        var members = await _network.GetChannelMembersAsync(new JoinChannelPayload { ChannelId = channelId });
+        return members?.Members
+            .FirstOrDefault(m => string.Equals(m.Username, norm, StringComparison.OrdinalIgnoreCase))
+            ?.UserId;
     }
 
     private void OnChannelMemberRoleChanged(ChannelMemberRoleChangedPayload p)
     {
-        // если роль сменили у нас — обновляем элемент списка и права на выбранный чат;
+        // если роль сменили у нас — обновляем элемент списка, подпись и права на выбранный чат;
         // сервер шлёт только "Admin"|"Member" — роль владельца защищена CannotChangeOwnerRole
+        InvalidateChannelMembersCache(p.ChannelId);
         var channel = _channels.FirstOrDefault(c => c.Id == p.ChannelId);
         if (channel != null && p.UserId == _clientId)
         {
             channel.MyRole = p.Role;
+            _ = RefreshChannelsAsync();
         }
         UpdateChannelPermissions();
     }
@@ -271,7 +363,18 @@ public partial class MainViewModel
     /// <summary>Приём GroupKey: расшифровка своим приватным ключом, сброс ratchet-цепочек.</summary>
     private void OnGroupKeyDelivery(GroupKeyDeliveryPayload payload)
     {
-        RunOnUi(() => _channelKeys.AcceptGroupKey(payload));
+        RunOnUi(() =>
+        {
+            if (!_channelKeys.AcceptGroupKey(payload)) return;
+
+            if (_loadedChannelIds.Contains(payload.ChannelId) &&
+                (!_allChannelMessages.TryGetValue(payload.ChannelId, out var msgs) || msgs.Count == 0))
+            {
+                _loadedChannelIds.Remove(payload.ChannelId);
+                if (SelectedChat is ChannelItem ch && ch.Id == payload.ChannelId)
+                    _ = EnsureChannelHistoryAsync(payload.ChannelId);
+            }
+        });
     }
 
 }

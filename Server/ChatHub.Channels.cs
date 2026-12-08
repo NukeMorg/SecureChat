@@ -254,7 +254,11 @@ public partial class ChatHub
 
         _channels.SaveChannelKey(p.ChannelId, p.TargetId, p.Version, p.EncryptedKey);
 
-        var conns = _registry.GetConnections(p.TargetId);
+        // Не возвращаем ключ на то же самое соединение (если отправитель сохранял копию для себя),
+        // но доставляем на остальные открытые соединения получателя.
+        var conns = _registry.GetConnections(p.TargetId)
+            .Where(c => c != Context.ConnectionId)
+            .ToList();
         if (conns.Count > 0)
         {
             await Clients.Clients(conns).SendAsync("GroupKeyDelivery",

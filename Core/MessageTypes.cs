@@ -251,6 +251,14 @@ public class RemoveContactPayload
 }
 
 /// <summary>
+/// Запрос на очистку истории личного чата без удаления контакта.
+/// </summary>
+public class ClearDirectHistoryPayload
+{
+    [JsonPropertyName("ContactId")] public int ContactId { get; set; }
+}
+
+/// <summary>
 /// Уведомление об изменении онлайн-статуса пользователя.
 /// </summary>
 public class OnlineStatusPayload

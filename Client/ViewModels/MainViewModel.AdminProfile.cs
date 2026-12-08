@@ -38,6 +38,7 @@ public partial class MainViewModel
 
     private async Task PerformAccountSwitchAsync()
     {
+        _isSwitchedOut = true;
         await _network.DisconnectAsync(logout: true);
         _config.ClearAutoLoginState();
         Detach(); // этот ViewModel больше не получает события сети
@@ -88,7 +89,9 @@ public partial class MainViewModel
         {
             await _network.ConnectAsync(_serverAddress);
             await _network.HelloAsync(new HelloPayload { ClientId = _clientId, Token = _token });
-            await _network.GetContactsAsync();
+            var contacts = await _network.GetContactsAsync();
+            if (contacts != null) ApplyContactList(contacts);
+            await RefreshChannelsAsync();
             UpdateTitleAndStatus();
             _dialogs.ShowInfo("Переподключение выполнено успешно.", "Сервер");
         }
