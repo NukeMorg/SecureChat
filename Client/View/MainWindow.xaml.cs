@@ -73,8 +73,21 @@ public partial class MainWindow : Window
 
     private void MessageTextBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control)
+        if (e.Key != Key.Enter) return;
+
+        if (Keyboard.Modifiers == ModifierKeys.Control)
         {
+            // Ctrl+Enter — новая строка в позиции курсора (перехват до нативной вставки);
+            // правка Text с привязкой PropertyChanged уводит значение в ViewModel
+            var textBox = (TextBox)sender;
+            int caret = textBox.CaretIndex;
+            textBox.Text = textBox.Text.Insert(caret, Environment.NewLine);
+            textBox.CaretIndex = caret + Environment.NewLine.Length;
+            e.Handled = true;
+        }
+        else if (Keyboard.Modifiers == ModifierKeys.None)
+        {
+            // Enter — отправка сообщения; Shift+Enter остаётся нативной новой строкой
             _vm.SendTextCommand.Execute(null);
             e.Handled = true;
         }

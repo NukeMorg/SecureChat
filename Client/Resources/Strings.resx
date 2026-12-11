@@ -72,7 +72,7 @@
   <data name="SearchContactHint" xml:space="preserve"><value>Поиск или @username + Enter...</value></data>
   <data name="CmLeaveChat" xml:space="preserve"><value>Выйти</value></data>
   <data name="CmLeaveAndDeleteChat" xml:space="preserve"><value>Выйти и удалить</value></data>
-  <data name="SendTooltip" xml:space="preserve"><value>Отправить (Ctrl+Enter)</value></data>
+  <data name="SendTooltip" xml:space="preserve"><value>Отправить (Enter)</value></data>
   <data name="SelectRecipient" xml:space="preserve"><value>Выберите получателя</value></data>
   <data name="SelectChannel" xml:space="preserve"><value>Выберите канал</value></data>
   <data name="ChannelKindChannel" xml:space="preserve"><value>Канал</value></data>
