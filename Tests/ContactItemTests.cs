@@ -60,4 +60,41 @@ public class ContactItemTests
         Assert.Equal("Иван Петров", item.Name);
         Assert.Equal("@ivan_petrov", item.UsernameTag);
     }
+
+    // ---------- Бейдж непрочитанных: сокращение до «99+» ----------
+
+    [Theory]
+    [InlineData(0, "0")]
+    [InlineData(99, "99")]
+    [InlineData(100, "99+")]
+    [InlineData(250, "99+")]
+    public void UnreadCountDisplay_CapsAt99Plus(int count, string expected)
+    {
+        var item = new ContactItem { Id = 1, UnreadCount = count };
+        Assert.Equal(expected, item.UnreadCountDisplay);
+    }
+
+    [Theory]
+    [InlineData(0, "")]
+    [InlineData(5, "● 5")]
+    [InlineData(150, "● 99+")]
+    public void UnreadBadge_HidesZero_AndUsesCappedCount(int count, string expected)
+    {
+        var item = new ContactItem { Id = 1, UnreadCount = count };
+        Assert.Equal(expected, item.UnreadBadge);
+    }
+
+    [Fact]
+    public void UnreadCount_Change_RaisesBadgeNotifications()
+    {
+        var item = new ContactItem { Id = 1, UnreadCount = 3 };
+        var changed = new List<string>();
+        item.PropertyChanged += (_, e) => changed.Add(e.PropertyName ?? "");
+
+        item.UnreadCount = 120;
+
+        Assert.Equal("99+", item.UnreadCountDisplay);
+        Assert.Contains(nameof(ContactItem.UnreadCountDisplay), changed);
+        Assert.Contains(nameof(ContactItem.UnreadBadge), changed);
+    }
 }

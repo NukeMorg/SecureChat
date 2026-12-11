@@ -70,11 +70,15 @@ public class ChannelItem : INotifyPropertyChanged
         {
             _unreadCount = value;
             OnPropertyChanged(nameof(UnreadCount));
+            OnPropertyChanged(nameof(UnreadCountDisplay));
             OnPropertyChanged(nameof(UnreadBadge));
         }
     }
 
-    public string UnreadBadge => _unreadCount > 0 ? $"● {_unreadCount}" : "";
+    /// <summary>Счётчик непрочитанных для бейджа: свыше 99 — сокращается до «99+».</summary>
+    public string UnreadCountDisplay => _unreadCount > 99 ? "99+" : _unreadCount.ToString();
+
+    public string UnreadBadge => _unreadCount > 0 ? $"● {UnreadCountDisplay}" : "";
 
     public event PropertyChangedEventHandler? PropertyChanged;
 

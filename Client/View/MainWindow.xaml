@@ -63,6 +63,7 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <Ellipse Width="10" Height="10" Margin="0,0,8,0" VerticalAlignment="Center">
                         <Ellipse.Style>
@@ -77,11 +78,13 @@
                         </Ellipse.Style>
                     </Ellipse>
                     <StackPanel Grid.Column="1">
-                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13"/>
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13"
+                                   TextTrimming="CharacterEllipsis"/>
                         <TextBlock Text="{Binding StatusText}" FontSize="11"
                                    Foreground="{DynamicResource StatusForeground}" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
-                    <TextBlock Grid.Column="1" Text="{Binding UnreadBadge}" HorizontalAlignment="Right"
+                    <!-- Бейдж в собственной Auto-колонке: всегда прижат к правому краю и не уезжает -->
+                    <TextBlock Grid.Column="2" Text="{Binding UnreadBadge}" Margin="8,0,0,0"
                                VerticalAlignment="Center" FontSize="11" FontWeight="Bold"
                                Foreground="#FF1E88E5"/>
                 </Grid>
@@ -95,6 +98,7 @@
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto"/>
                         <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <TextBlock Text="#" FontWeight="Bold" FontSize="14" Margin="0,0,8,0"
                                VerticalAlignment="Center"
@@ -111,11 +115,13 @@
                         </TextBlock.Style>
                     </TextBlock>
                     <StackPanel Grid.Column="1">
-                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13"/>
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="13"
+                                   TextTrimming="CharacterEllipsis"/>
                         <TextBlock Text="{Binding Subtitle}" FontSize="11"
                                    Foreground="{DynamicResource StatusForeground}" TextTrimming="CharacterEllipsis"/>
                     </StackPanel>
-                    <TextBlock Grid.Column="1" Text="{Binding UnreadBadge}" HorizontalAlignment="Right"
+                    <!-- Бейдж в собственной Auto-колонке: всегда прижат к правому краю и не уезжает -->
+                    <TextBlock Grid.Column="2" Text="{Binding UnreadBadge}" Margin="8,0,0,0"
                                VerticalAlignment="Center" FontSize="11" FontWeight="Bold"
                                Foreground="#FF1E88E5"/>
                 </Grid>
@@ -291,6 +297,7 @@
                     <ListBox x:Name="ContactsListBox" Grid.Row="2"
                              Background="Transparent" Foreground="{DynamicResource ForegroundColor}"
                              BorderThickness="0"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                              ItemTemplateSelector="{StaticResource ChatItemSelector}"
                              ItemsSource="{Binding ChatList}"
                              SelectedItem="{Binding SelectedChat, Mode=TwoWay}">
