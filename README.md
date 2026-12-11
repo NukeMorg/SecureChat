@@ -14,17 +14,18 @@
 
 ```
 SecureChat.slnx
-├── Core/SecureChat.Core            # DTO протокола, ProtocolLimits, валидаторы, ChatAggregator,
-│                                   #   ChannelCrypto (ratchet), CryptoService (RSA/AES-GCM),
-│                                   #   Excel/Word рендеры, санитайзеры
-├── Security/SecureChat.Security    # PasswordHasher (BCrypt 12 + легаси PBKDF2), PiiMasker
-├── Server/                         # ASP.NET Core: ChatHub, RateLimiter, VerificationCodeStore (in-memory),
-│                                   #   данные — SqliteConnectionFactory (схема/миграции) + репозитории
-│                                   #   (User/Throttle/Message/Channel/Audit), EmailService,
-│                                   #   Auth/ (JwtTokenService, SessionRepository)
-├── Client/                         # WPF MVVM + DI-контейнер: View/ (окна, WindowFactory), ViewModels/,
-│                                   #   Models/, сервисы (INetworkService, ConfigService/DPAPI, SessionContext)
-└── Tests/SecureChat.Tests          # xUnit: валидаторы, крипто, security, round-trip, интеграционные
+├── src/
+│   ├── SecureChat.Core/          # Контракты протокола (Contracts/), ProtocolLimits, Validators,
+│   │                             #   TextNormalizer, FileSizeFormatter, PathSanitizer
+│   ├── SecureChat.Crypto/        # Криптография E2E: CryptoService (RSA-2048/AES-GCM), ChannelCrypto (ratchet)
+│   ├── SecureChat.Export/        # Экспорт и агрегация: ChatAggregator, IStatsRenderer, Excel/Word/Text рендеры
+│   ├── SecureChat.Security/      # PasswordHasher (BCrypt 12 + легаси PBKDF2), PiiMasker
+│   ├── SecureChat.Server/        # ASP.NET Core: Hubs/ (ChatHub), Auth/ (JWT, сессии, коды),
+│   │                             #   Data/ (SqliteConnectionFactory + репозитории), Services/
+│   └── SecureChat.Client/        # WPF MVVM + DI: Views/, ViewModels/, Models/, Services/,
+│                                 #   Helpers/, Printing/, Themes/, Resources/
+└── tests/
+    └── SecureChat.Tests/         # xUnit (Core/, Crypto/, Export/, Security/, Server/, Client/, Fixtures/)
 ```
 
 - **Клиент** — WPF MVVM (`CommunityToolkit.Mvvm`, `ObservableObject`/`RelayCommand`) **с DI-контейнером** (`Microsoft.Extensions.DependencyInjection`): сервисы — singleton'ы, окна и ViewModel'и собираются контейнером; ViewModel не знает о представлениях — окна создаёт `WindowFactory` через `IWindowFactory`, диалоги идут через `IDialogService`. Сессия (`UserSession` с JWT и ключами) живёт в `ISessionContext` и передаётся ViewModel через конструктор. Крипто-оркестрация вынесена из ViewModel в тестируемые сервисы: `DirectMessageService` (композиция/расшифровка Direct), `ChannelKeyService` (ротация/приём GroupKey, расшифровка канала), `ContactPublicKeyService` (кэш ключей собеседников); нейтральные тексты — `ChatTexts`. Тёмная/светлая темы (`Themes/*.xaml`, `DynamicResource`).
@@ -87,20 +88,20 @@ ChainKey(i+1)     = HMAC-SHA256(ChainKey(i), 0x01)
 
 **Dev:**
 ```
-dotnet run --project Server        # http://*:9000, /health → Healthy
-dotnet run --project Client        # WPF-клиент
-dotnet test Tests/SecureChat.Tests.csproj
+dotnet run --project src/SecureChat.Server        # http://*:9000, /health → Healthy
+dotnet run --project src/SecureChat.Client        # WPF-клиент
+dotnet test tests/SecureChat.Tests/SecureChat.Tests.csproj
 ```
 Конфигурация `appsettings.json` (Client и Server) хранится в репозитории и не содержит секретов. Секреты — только через user-secrets:
 ```
-cd Server && dotnet user-secrets set "Smtp:SenderPassword" "..."
-cd Server && dotnet user-secrets set "Jwt:Secret" "<минимум 32 символа>"
+cd src/SecureChat.Server && dotnet user-secrets set "Smtp:SenderPassword" "..."
+cd src/SecureChat.Server && dotnet user-secrets set "Jwt:Secret" "<минимум 32 символа>"
 ```
 Без `Jwt:Secret` подпись JWT — встроенный dev-секрет (с предупреждением в логе, только для локальных экспериментов). Без реального SMTP (`UseRealSmtp: false`) код подтверждения печатается в лог сервера (dev-режим).
 
 ### Запуск в Docker
 
-Сервер упакован в контейнер (`Server/Dockerfile`, многоэтапная сборка); `docker-compose.yml` поднимает его с томом под данные и конфигурацией через переменные окружения.
+Сервер упакован в контейнер (`src/SecureChat.Server/Dockerfile`, многоэтапная сборка); `docker-compose.yml` поднимает его с томом под данные и конфигурацией через переменные окружения.
 
 ```
 cp .env.example .env          # заполнить JWT_SECRET (>=32 символов) и SMTP_* (опционально)
@@ -126,7 +127,7 @@ docker compose up --build -d  # на Linux-хосте при первом зап
 
 Проверка: `curl http://localhost:9000/health` → `Healthy`. Откройте порт 9000 в firewall (`ufw allow 9000/tcp`) и убедитесь, что снаружи отвечает `http://<IP-VPS>:9000/health`.
 
-**2. Адрес сервера в клиенте** — одна строка в `Client/appsettings.json`:
+**2. Адрес сервера в клиенте** — одна строка в `src/SecureChat.Client/appsettings.json`:
 
 ```
 "Server": { "Url": "ws://<IP-VPS>:9000/" }
@@ -137,7 +138,7 @@ docker compose up --build -d  # на Linux-хосте при первом зап
 **3. Релиз клиента** — самодостаточная папка, .NET Runtime на машине пользователя не требуется:
 
 ```
-dotnet publish Client -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish/client
+dotnet publish src/SecureChat.Client -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish/client
 ```
 
 Содержимое `publish/client` (крупный `Client.exe` + нативные WPF-dll + `appsettings.json`) запаковывается в zip и раздаётся пользователям: при запуске клиент сразу подключается к вшитому адресу, дальше — регистрация (код на email) и вход. `appsettings.json` лежит рядом с exe — адрес сервера можно поменять на конкретной машине без пересборки.
@@ -153,7 +154,7 @@ dotnet publish Client -c Release -r win-x64 --self-contained true -p:PublishSing
 docker compose --profile tls up -d
 ```
 
-Caddy слушает 80/443 (HTTP-01 challenge, редирект на HTTPS, WebSocket `/hub` — без доп. настройки) и проксирует на `server:9000`. Затем пересоберите клиент с `wss://домен/` в `Client/appsettings.json` (раздел «Деплой на VPS», шаги 2–3). Альтернатива — любой внешний reverse-proxy (nginx/traefik) перед портом 9000.
+Caddy слушает 80/443 (HTTP-01 challenge, редирект на HTTPS, WebSocket `/hub` — без доп. настройки) и проксирует на `server:9000`. Затем пересоберите клиент с `wss://домен/` в `src/SecureChat.Client/appsettings.json` (раздел «Деплой на VPS», шаги 2–3). Альтернатива — любой внешний reverse-proxy (nginx/traefik) перед портом 9000.
 
 ```
 start.bat            # Windows: поднять сервер (эквивалент docker compose up -d --build)
@@ -182,7 +183,7 @@ SERVER_IMAGE=<ваш-логин>/securechat-server:1.0.0 docker compose up -d
 ## 5. Сборка инсталлятора (Inno Setup)
 
 ```
-dotnet publish Client -c Release -r win-x64 --self-contained
+dotnet publish src/SecureChat.Client -c Release -r win-x64 --self-contained
 ```
 Пакет Inno Setup (установка в Program Files, ярлыки, деинсталлятор) собирается по опубликованному выводу; сам `.iss`-скрипт в репозитории не хранится. Code signing — самоподписанный сертификат для демо (`signtool sign /f cert.pfx`).
 
@@ -191,7 +192,7 @@ dotnet publish Client -c Release -r win-x64 --self-contained
 Проект разделён два процесса в соответствии с индустриальной методологией:
 
 **Интернационализация (i18n, инженерная база — сделана разработчиком):**
-- все строки UI вынесены из кода в ресурсы: `Client/Resources/Strings.resx` (нейтральные, RU) + `Strings.en.resx` (культура `en`);
+- все строки UI вынесены из кода в ресурсы: `src/SecureChat.Client/Resources/Strings.resx` (нейтральные, RU) + `Strings.en.resx` (культура `en`);
 - доступ из XAML — `{Binding [Ключ], Source={x:Static local:LocalizationSource.Instance}}`, из кода — `LocalizationSource.Get("Ключ")`; смена языка на лету — `LocalizationSource.Refresh()` (INPC по `Item[]`);
 - Unicode/UTF-8 повсеместно; NFC-нормализация текста до шифрования;
 - форматы абстрагированы от кода: даты/числа — через `CultureInfo`/`DateTimeFormatInfo`/`NumberFormatInfo` текущей культуры потока; WPF-привязки культуро-зависимы (`FrameworkElement.Language` метаданные);

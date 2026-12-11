@@ -2,7 +2,7 @@ services:
   server:
     build:
       context: . # корень репо: Server ссылается на проекты Core и Security
-      dockerfile: Server/Dockerfile
+      dockerfile: src/SecureChat.Server/Dockerfile
     # Задание 1.4: тег версии образа. Для публикации заполните SERVER_IMAGE в .env
     # (например, <ваш-логин>/securechat-server:1.0.0) — тогда build присвоит тег, push отправит в Docker Hub.
     image: ${SERVER_IMAGE:-securechat-server:1.0.0}

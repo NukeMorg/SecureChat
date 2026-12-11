@@ -1,7 +1,13 @@
 <Solution>
-  <Project Path="Core/SecureChat.Core.csproj" />
-  <Project Path="Security/SecureChat.Security.csproj" />
-  <Project Path="Client/Client.csproj" />
-  <Project Path="Server/Server.csproj" />
-  <Project Path="Tests/SecureChat.Tests.csproj" />
+  <Folder Name="/src/">
+    <Project Path="src/SecureChat.Core/SecureChat.Core.csproj" />
+    <Project Path="src/SecureChat.Crypto/SecureChat.Crypto.csproj" />
+    <Project Path="src/SecureChat.Export/SecureChat.Export.csproj" />
+    <Project Path="src/SecureChat.Security/SecureChat.Security.csproj" />
+    <Project Path="src/SecureChat.Server/SecureChat.Server.csproj" />
+    <Project Path="src/SecureChat.Client/SecureChat.Client.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/SecureChat.Tests/SecureChat.Tests.csproj" />
+  </Folder>
 </Solution>
