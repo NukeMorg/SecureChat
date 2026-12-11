@@ -1,6 +1,6 @@
 # TLS-терминация для SecureChat. DOMAIN и ACME_EMAIL приходят из .env через docker-compose.
 # WebSocket (/hub) проксируется автоматически; лимит на размер тела запроса не задаётся —
-# inline-вложения до 20 МБ проходят через SignalR-протокол без ограничений прокси.
+# inline-вложения до 25 МБ проходят через SignalR-протокол без ограничений прокси.
 {$DOMAIN} {
 	reverse_proxy server:9000
 }

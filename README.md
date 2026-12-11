@@ -71,7 +71,7 @@ ChainKey(i+1)     = HMAC-SHA256(ChainKey(i), 0x01)
 
 **Все запрос-ответные методы — typed invoke**: результат возвращается как значение хаб-метода (`InvokeAsync<T>` на клиенте), без событий-подтверждений и ручных таймаутов: аутентификация (`Login`, `RegisterAccount`, `Hello`, `SendEmailCode`, `Logout`), контакты (`GetContacts`, `GetPublicKey`, `GetUserInfo`, `AddContact`), история (`GetHistory`, `GetChannelHistory`), профиль (`GetUserProfile`, `UpdateProfile`, `UpdateStatus`, `UploadAvatar`, `UpdatePublicKey`, `ChangePassword`), админ (`BanUser`, `UnbanUser`, `ChangeRole`, `GetAuditLog`), каналы (все операции). Хаб разделён на домены партиалами (`ChatHub.Auth/Channels/Direct/Admin/Profile.cs`).
 
-Валидация — на сервере (`Core/Validators`): email без ограничений домена (`RegexOptions.NonBacktracking`, ReDoS-safe), пароль ≥8 (буква+цифра), UserName 1–100, текст 1–4000, лимиты шифртекста (текст 16 500 / файл 14 000 000 base64-символов ≈ 10 МБ), запрет управляющих символов кроме `\n`/`\t`. Все лимиты длин — из единого источника `Core/ProtocolLimits`. NFC-нормализация — на клиенте до шифрования.
+Валидация — на сервере (`Core/Validators`): email без ограничений домена (`RegexOptions.NonBacktracking`, ReDoS-safe), пароль ≥8 (буква+цифра), UserName 1–100, текст 1–4000, лимиты шифртекста (текст 16 500 / файл 35 000 000 base64-символов ≈ 25 МБ), запрет управляющих символов кроме `\n`/`\t`. Все лимиты длин — из единого источника `Core/ProtocolLimits`. NFC-нормализация — на клиенте до шифрования.
 
 ### Изменения поведения после ревью (2026-11-28)
 
