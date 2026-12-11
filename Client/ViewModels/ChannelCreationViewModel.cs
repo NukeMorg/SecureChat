@@ -8,12 +8,13 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using SecureChat.Client.Models;
 using SecureChat.Client.Services;
+using SecureChat.Core;
 
 namespace SecureChat.Client.ViewModels;
 
 /// <summary>
 /// ViewModel диалога создания канала: название, выбор участников с поиском
-/// по имени/ID, валидация названия.
+/// по имени/@username, валидация названия.
 /// </summary>
 public partial class ChannelCreationViewModel : ObservableObject
 {
@@ -28,8 +29,11 @@ public partial class ChannelCreationViewModel : ObservableObject
     /// <summary>Тип чата: false — «Группа» (пишут все), true — «Канал» (трансляция: публикуют владелец и админы).</summary>
     [ObservableProperty] private bool _isBroadcast;
 
-    /// <summary>ID выбранных участников (для MainViewModel после закрытия диалога).</summary>
-    public List<int> SelectedMemberIds => AllItems.Where(i => i.IsSelected).Select(i => i.Id).ToList();
+    /// <summary>Username выбранных участников (для MainViewModel после закрытия диалога).</summary>
+    public List<string> SelectedMemberUsernames => AllItems
+        .Where(i => i.IsSelected && !string.IsNullOrWhiteSpace(i.Username))
+        .Select(i => i.Username)
+        .ToList();
 
     /// <summary>Тип создаваемого чата для CreateChannelPayload ("Group" | "Channel").</summary>
     public string ChannelType => IsBroadcast ? "Channel" : "Group";
@@ -46,6 +50,7 @@ public partial class ChannelCreationViewModel : ObservableObject
             contacts.Select(c => new ContactSelectionItem
             {
                 Id = c.Id,
+                Username = c.Username,
                 Name = c.Name,
                 RawName = c.RawName,
                 IsOnline = c.IsOnline,
@@ -66,13 +71,15 @@ public partial class ChannelCreationViewModel : ObservableObject
         }
         else
         {
+            string normQuery = Validators.NormalizeUsername(query);
             ItemsView.Filter = item =>
             {
                 if (item is ContactSelectionItem ci)
                 {
                     return (!string.IsNullOrEmpty(ci.RawName) && ci.RawName.Contains(query, StringComparison.OrdinalIgnoreCase))
                         || ci.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
-                        || ci.Id.ToString() == query;
+                        || (!string.IsNullOrEmpty(normQuery) && !string.IsNullOrEmpty(ci.Username) &&
+                            ci.Username.Contains(normQuery, StringComparison.OrdinalIgnoreCase));
                 }
                 return false;
             };

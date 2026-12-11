@@ -48,7 +48,7 @@ public class ChannelRepositoryTests : DatabaseTestBase
 
         var members = Channels.GetChannelMembers(channelId);
         Assert.Equal(2, members.Count);
-        Assert.Contains(members, m => m.UserId == owner && m.Role == "Owner" && m.UserName == "User");
+        Assert.Contains(members, m => m.UserId == owner && m.Role == "Owner" && m.DisplayName == "User" && !string.IsNullOrEmpty(m.Username));
         Assert.Contains(members, m => m.UserId == member && m.Role == "Member");
 
         Channels.RemoveChannelMemberFromChannel(channelId, member);

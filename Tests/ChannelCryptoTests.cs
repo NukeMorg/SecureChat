@@ -172,6 +172,42 @@ public class ChannelCryptoTests
         Assert.Equal(0, fresh!.Value.Iteration);
         Assert.NotEmpty(fresh.Value.MessageKey);
     }
+
+    [Fact]
+    public void SetGroupKey_SameKeyAndVersion_IsIdempotentAndKeepsRatchet()
+    {
+        var crypto = new ChannelCrypto();
+        var groupKey = Key(9);
+        long v0 = crypto.SetGroupKey("ch1", groupKey);
+        var (k0, i0) = crypto.GetNextMessageKey("ch1", 1)!.Value;
+
+        long vRepeat = crypto.SetGroupKey("ch1", groupKey, v0);
+        var (k1, i1) = crypto.GetNextMessageKey("ch1", 1)!.Value;
+
+        Assert.Equal(v0, vRepeat);
+        Assert.Equal(0, i0);
+        Assert.Equal(1, i1);
+        Assert.NotEqual(k0, k1);
+    }
+
+    [Fact]
+    public void AdvanceCursorPast_MovesCursorForwardWithoutGoingBackwards()
+    {
+        var (sender, receiver) = Pair(12);
+        var expected = new List<(byte[] Key, long Iter)>();
+        for (int i = 0; i < 4; i++)
+            expected.Add(sender.GetNextMessageKey("ch1", 5)!.Value);
+
+        // Имитация перезапуска отправителя: восстанавливает GroupKey и загружает историю (итерации 0..2)
+        var restartedSender = new ChannelCrypto();
+        restartedSender.SetGroupKey("ch1", receiver.GetGroupKey("ch1")!, 0);
+        restartedSender.AdvanceCursorPast("ch1", 5, 2);
+        restartedSender.AdvanceCursorPast("ch1", 5, 1); // более старая итерация не откатывает курсор назад
+
+        var (nextKey, nextIter) = restartedSender.GetNextMessageKey("ch1", 5)!.Value;
+        Assert.Equal(3, nextIter);
+        Assert.Equal(expected[3].Key, nextKey);
+    }
 }
 
 /// <summary>Прямой AES-GCM round-trip (единый крипто-стек).</summary>

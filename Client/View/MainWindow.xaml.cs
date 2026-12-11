@@ -55,6 +55,22 @@ public partial class MainWindow : Window
             MessagesListBox.SelectedItem = item.DataContext;
     }
 
+    /// <summary>Правый клик по строке чата/канала/группы — выбираем элемент и подставляем подходящее контекстное меню.</summary>
+    private void ChatListRow_PreviewMouseRightButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not ListBoxItem item) return;
+        if (item.DataContext is ContactItem)
+        {
+            ContactsListBox.SelectedItem = item.DataContext;
+            item.ContextMenu = (ContextMenu)FindResource("ContactListItemMenu");
+        }
+        else if (item.DataContext is ChannelItem)
+        {
+            ContactsListBox.SelectedItem = item.DataContext;
+            item.ContextMenu = (ContextMenu)FindResource("ChannelListItemMenu");
+        }
+    }
+
     private void MessageTextBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter && Keyboard.Modifiers == ModifierKeys.Control)
@@ -102,17 +118,22 @@ public partial class MainWindow : Window
             Log.Warning(ex, "Auto console output on print failed");
         }
 
-        string? watermark = options.UseWatermark
-            ? $"Конфиденциально · {_vm.UserName} · {DateTime.Now.ToString("g", CultureInfo.CurrentCulture)}"
-            : null;
+        var watermarkOptions = options.BuildWatermarkOptions();
 
         var service = new PrintService(_vm.UserName);
-        var doc = service.BuildDocument(chatTitle, rows, watermark);
+        var doc = service.BuildDocument(chatTitle, rows, watermarkOptions);
 
         if (options.StartPreview)
         {
-            new PrintPreviewWindow(doc, chatTitle) { Owner = this }.Show();
+            new PrintPreviewWindow(doc, chatTitle, _vm.UserName, rows.Count, options.IncludeFiles, options.UseWatermark)
+            {
+                Owner = this
+            }.Show();
+
             Log.Information("Chat print preview opened {Chat} rows={Rows}", chatTitle, rows.Count);
+            Log.ForContext("Audit", true).Information(
+                "AUDIT {Action} user={User} chat={Chat} rows={Rows} includeFiles={IncludeFiles} watermark={Watermark} success=true",
+                "PrintPreview", _vm.UserName, chatTitle, rows.Count, options.IncludeFiles, options.UseWatermark);
             return;
         }
 
@@ -136,7 +157,13 @@ public partial class MainWindow : Window
                 xpsDlg.FileName, FileAccess.ReadWrite);
             var xpsWriter = System.Windows.Xps.Packaging.XpsDocument.CreateXpsDocumentWriter(xps);
             xpsWriter.Write(xpsPaginator);
+
             Log.Information("Chat saved to XPS {File} rows={Rows}", xpsDlg.FileName, rows.Count);
+            Log.ForContext("Audit", true).Information(
+                "AUDIT {Action} user={User} chat={Chat} pages={Pages} rows={Rows} includeFiles={IncludeFiles} watermark={Watermark} file={File} success=true",
+                "PrintXps", _vm.UserName, chatTitle, xpsPaginator.PageCount, rows.Count,
+                options.IncludeFiles, options.UseWatermark, Path.GetFileName(xpsDlg.FileName));
+
             MessageBox.Show($"Сохранено: {xpsDlg.FileName}", "Экспорт",
                 MessageBoxButton.OK, MessageBoxImage.Information);
             return;
@@ -164,8 +191,13 @@ public partial class MainWindow : Window
         else
             writer.Write(paginator);
 
-        Log.Information("Chat printed via XpsDocumentWriter {Chat} pages={Pages} rows={Rows}",
-            chatTitle, paginator.PageCount, rows.Count);
+        string printerName = queue?.Name ?? "Unknown";
+        Log.Information("Chat printed via XpsDocumentWriter {Chat} printer={Printer} pages={Pages} rows={Rows}",
+            chatTitle, printerName, paginator.PageCount, rows.Count);
+        Log.ForContext("Audit", true).Information(
+            "AUDIT {Action} user={User} chat={Chat} printer={Printer} pages={Pages} rows={Rows} includeFiles={IncludeFiles} watermark={Watermark} success=true",
+            "PrintChat", _vm.UserName, chatTitle, printerName, paginator.PageCount, rows.Count,
+            options.IncludeFiles, options.UseWatermark);
     }
 
     private void Window_Closing(object? sender, CancelEventArgs e) => _ = _vm.OnWindowClosingAsync();

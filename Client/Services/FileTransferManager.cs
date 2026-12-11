@@ -21,15 +21,24 @@ public class FileTransferManager
 
     /// <summary>Возвращает MessageId, отправленный на сервер (нужен для связи с DeliveryStatus).</summary>
     public async Task<string> SendFileAsync(int receiverId, string filePath, byte[] sessionKey,
-        string? encKeyBase64, string? encKeySelfBase64)
+        string? encKeyBase64, string? encKeySelfBase64, string? messageId = null)
     {
         var sw = Stopwatch.StartNew();
 
-        byte[] fileData = File.ReadAllBytes(filePath);
-        var (ciphertext, nonce, tag) = _crypto.AesGcmEncrypt(sessionKey, fileData);
+        var fileInfo = new FileInfo(filePath);
+        if (fileInfo.Length > ProtocolLimits.MaxFileBytes)
+            throw new InvalidOperationException(
+                $"Файл слишком большой ({ChatTexts.FormatFileSize(fileInfo.Length)}). Максимум: {ProtocolLimits.MaxFileBytes / (1024 * 1024)} МБ.");
+
+        byte[] fileData = await File.ReadAllBytesAsync(filePath);
+        var (ciphertextB64, nonceB64, tagB64) = await Task.Run(() =>
+        {
+            var (ct, n, t) = _crypto.AesGcmEncrypt(sessionKey, fileData);
+            return (Convert.ToBase64String(ct), Convert.ToBase64String(n), Convert.ToBase64String(t));
+        });
 
         string transferId = Guid.NewGuid().ToString();
-        var msgId = Guid.NewGuid().ToString();
+        var msgId = string.IsNullOrEmpty(messageId) ? Guid.NewGuid().ToString() : messageId;
 
         await _network.SendMessageAsync(new SendMessagePayload
         {
@@ -39,9 +48,9 @@ public class FileTransferManager
             EncryptedKeySelf = encKeySelfBase64,
             EncryptedData = new EncryptedData
             {
-                Nonce = Convert.ToBase64String(nonce),
-                Ciphertext = Convert.ToBase64String(ciphertext),
-                Tag = Convert.ToBase64String(tag)
+                Nonce = nonceB64,
+                Ciphertext = ciphertextB64,
+                Tag = tagB64
             },
             ContentType = "File",
             FileName = Path.GetFileName(filePath),

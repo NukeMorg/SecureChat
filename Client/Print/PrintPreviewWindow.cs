@@ -6,6 +6,7 @@ using Size = System.Windows.Size;
 using System.Windows.Documents;
 using System.Printing;
 using System.Windows.Xps;
+using Serilog;
 
 namespace SecureChat.Client.Print;
 
@@ -14,13 +15,24 @@ namespace SecureChat.Client.Print;
 /// </summary>
 public class PrintPreviewWindow : Window
 {
+    private static readonly ILogger Log = Serilog.Log.ForContext<PrintPreviewWindow>();
+
     private readonly FlowDocument _doc;
     private readonly string _title;
+    private readonly string _userName;
+    private readonly int _rowsCount;
+    private readonly bool _includeFiles;
+    private readonly bool _useWatermark;
 
-    public PrintPreviewWindow(FlowDocument doc, string title)
+    public PrintPreviewWindow(FlowDocument doc, string title,
+        string userName = "", int rowsCount = 0, bool includeFiles = false, bool useWatermark = false)
     {
         _doc = doc;
         _title = title;
+        _userName = userName;
+        _rowsCount = rowsCount;
+        _includeFiles = includeFiles;
+        _useWatermark = useWatermark;
         Title = $"Предпросмотр печати — {title}";
         Width = 820;
         Height = 620;
@@ -62,5 +74,14 @@ public class PrintPreviewWindow : Window
             writer.Write(paginator, dlg.PrintTicket);
         else
             writer.Write(paginator);
+
+        string printerName = queue?.Name ?? "Unknown";
+        Log.Information("Chat printed from preview {Chat} printer={Printer} pages={Pages} rows={Rows}",
+            _title, printerName, paginator.PageCount, _rowsCount);
+        Log.ForContext("Audit", true).Information(
+            "AUDIT {Action} user={User} chat={Chat} printer={Printer} pages={Pages} rows={Rows} includeFiles={IncludeFiles} watermark={Watermark} success=true",
+            "PrintChatFromPreview", _userName, _title, printerName, paginator.PageCount, _rowsCount,
+            _includeFiles, _useWatermark);
     }
 }
+

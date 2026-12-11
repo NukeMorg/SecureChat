@@ -32,7 +32,7 @@ public class ChannelKeyServiceTests
         public Fixture()
         {
             var (pub, priv) = Crypto.GenerateRsaKeyPair();
-            Sessions.Set(new UserSession(SelfId, "Self", "token", "url", pub, priv, "Employee"));
+            Sessions.Set(new UserSession(SelfId, "self_user", "Self", "token", "url", pub, priv, "Employee"));
             var publicKeys = new ContactPublicKeyService(Network);
             Service = new ChannelKeyService(Network, Crypto, ReceiverCrypto, publicKeys, Sessions);
         }
@@ -55,12 +55,18 @@ public class ChannelKeyServiceTests
         }
     }
 
-    private static ChannelMemberDto Member(int id) => new() { UserId = id, UserName = $"U{id}", Role = "Member" };
+    private static ChannelMemberDto Member(int id) => new()
+    {
+        UserId = id,
+        Username = $"user_{id}",
+        DisplayName = $"U{id}",
+        Role = "Member"
+    };
 
     // ---------- Ротация ----------
 
     [Fact]
-    public async Task RotateAsync_DeliversKeyToEveryoneExceptSelf_AndAnnounces()
+    public async Task RotateAsync_DeliversKeyToAllMembersIncludingSelf_AndAnnounces()
     {
         var fx = new Fixture();
         var (memberPub, _) = fx.NewKeyPair();
@@ -74,9 +80,16 @@ public class ChannelKeyServiceTests
         long version = await fx.Service.RotateAsync(ChannelId) ?? throw new InvalidOperationException();
 
         Assert.Equal(0, version); // первая версия ключа канала
-        var delivery = Assert.Single(fx.Network.SentGroupKeyDeliveries); // себе не доставляет
-        Assert.Equal(SenderId, delivery.TargetId);
-        Assert.Equal(version, delivery.Version);
+        Assert.Equal(2, fx.Network.SentGroupKeyDeliveries.Count); // доставляется всем, включая себя (для восстановления после перезапуска)
+        var selfDelivery = fx.Network.SentGroupKeyDeliveries.Single(d => d.TargetId == SelfId);
+        var memberDelivery = fx.Network.SentGroupKeyDeliveries.Single(d => d.TargetId == SenderId);
+        Assert.Equal(version, selfDelivery.Version);
+        Assert.Equal(version, memberDelivery.Version);
+
+        // Копия для себя расшифровывается собственным приватным ключом и совпадает с установленным GroupKey
+        byte[] decryptedSelfKey = fx.Crypto.RsaDecrypt(fx.Sessions.Current!.PrivateKeyPem,
+            Convert.FromBase64String(selfDelivery.EncryptedKey));
+        Assert.Equal(fx.ReceiverCrypto.GetGroupKey(ChannelId), decryptedSelfKey);
 
         var rotation = Assert.Single(fx.Network.SentKeyRotations);
         Assert.Equal(ChannelId, rotation.ChannelId);

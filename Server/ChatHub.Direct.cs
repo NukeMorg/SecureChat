@@ -119,6 +119,20 @@ public partial class ChatHub
         _log.Debug("Ack {Status} messageId={MessageId}", p.Status, p.MessageId);
     }
 
+    public Task<SimpleStatusPayload> ClearDirectHistory(ClearDirectHistoryPayload? p)
+    {
+        if (UserId is not int uid) return Task.FromResult(new SimpleStatusPayload { Status = "Forbidden" });
+        if (p == null || p.ContactId <= 0) return Task.FromResult(new SimpleStatusPayload { Status = "NotFound" });
+
+        _messages.DeleteDirectConversation(uid, p.ContactId);
+        WriteAudit(uid, "ClearDirectHistory", p.ContactId, "Ok");
+        _log.ForContext("Audit", true).Information(
+            "AUDIT {Action} userId={UserId} contactId={ContactId}",
+            "ClearDirectHistory", uid, p.ContactId);
+
+        return Task.FromResult(new SimpleStatusPayload { Status = "Ok" });
+    }
+
     public Task<HistoryResponsePayload?> GetHistory(GetHistoryRequestPayload? p)
     {
         if (UserId is not int uid || p == null || p.ContactId <= 0)

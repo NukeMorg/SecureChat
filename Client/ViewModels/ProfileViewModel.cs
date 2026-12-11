@@ -15,14 +15,16 @@ public class ProfileViewModel : ObservableObject
 {
     public ImageSource? Avatar { get; }
     public string DisplayName { get; }
+    public string UsernameText { get; }
     public string IdRoleText { get; }
     public string OnlineText { get; }
     public string StatusText { get; }
 
     public ProfileViewModel(UserProfileDto profile)
     {
-        DisplayName = profile.UserName;
-        IdRoleText = $"ID: {profile.UserId} · Роль: {profile.Role}";
+        DisplayName = string.IsNullOrWhiteSpace(profile.DisplayName) ? profile.Username : profile.DisplayName;
+        UsernameText = string.IsNullOrWhiteSpace(profile.Username) ? "" : $"@{profile.Username}";
+        IdRoleText = $"Роль: {profile.Role}";
         OnlineText = profile.IsOnline ? "в сети" : "не в сети";
         StatusText = string.IsNullOrEmpty(profile.Status) ? "Статус не задан." : profile.Status;
 

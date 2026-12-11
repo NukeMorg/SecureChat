@@ -28,7 +28,9 @@ public partial class MainViewModel
         if (_channelMemberNames.ContainsKey(channelId)) return;
         var resp = await _network.GetChannelMembersAsync(new JoinChannelPayload { ChannelId = channelId });
         if (resp == null) return;
-        _channelMemberNames[channelId] = resp.Members.ToDictionary(m => m.UserId, m => m.UserName);
+        _channelMemberNames[channelId] = resp.Members.ToDictionary(
+            m => m.UserId,
+            m => string.IsNullOrWhiteSpace(m.DisplayName) ? $"@{m.Username}" : m.DisplayName);
     }
 
     private string GetChannelMemberName(string channelId, int userId) =>
@@ -39,77 +41,129 @@ public partial class MainViewModel
     private async Task EnsureChannelHistoryAsync(string channelId)
     {
         if (_loadedChannelIds.Contains(channelId)) return;
-        _loadedChannelIds.Add(channelId);
-        await LoadChannelHistoryPageAsync(channelId, loadMore: false);
+        if (await LoadChannelHistoryPageAsync(channelId, loadMore: false))
+            _loadedChannelIds.Add(channelId);
     }
 
     /// <summary>Страница истории канала; loadMore — «Загрузить ещё» (prepend старых сообщений).</summary>
-    private async Task LoadChannelHistoryPageAsync(string channelId, bool loadMore)
+    private async Task<bool> LoadChannelHistoryPageAsync(string channelId, bool loadMore)
     {
         string? before = loadMore && _oldestChannelTimestamp.TryGetValue(channelId, out var t) ? t : null;
         var resp = await _network.GetChannelHistoryAsync(new GetChannelHistoryPayload
         { ChannelId = channelId, BeforeTimestamp = before, Limit = 50 });
-        if (resp == null) return;
-
-        _channelHasMore[channelId] = resp.HasMore;
-        if (resp.Messages.Count > 0)
-            _oldestChannelTimestamp[channelId] = resp.Messages[0].Timestamp;
+        if (resp == null) return false;
 
         var messages = resp.Messages;
-        messages.Reverse(); // сервер отдаёт по убыванию времени; расшифровка — по возрастанию
+        messages.Reverse(); // сервер отдаёт по убыванию времени; расшифровка и вставка — по возрастанию
+
+        _channelHasMore[channelId] = resp.HasMore;
+        if (messages.Count > 0)
+            _oldestChannelTimestamp[channelId] = messages[0].Timestamp;
+
+        bool missingKey = !_channelCrypto.HasGroupKey(channelId);
+        int insertIndex = 0;
 
         foreach (var m in messages)
         {
-            if (m.ContentType == "File")
-            {
-                // в истории файл отображается именем (авто-загрузка — только для живых сообщений)
-                AddChannelMessage(channelId, new DialogMessage
-                {
-                    Id = m.MessageId,
-                    SenderId = m.SenderId,
-                    FilePath = m.FileName ?? "file",
-                    FileSizeText = ChatTexts.FormatFileSize(m.FileSize),
-                    ContentType = "File",
-                    Status = "",
-                    IsOutgoing = m.SenderId == _clientId,
-                    SenderName = m.SenderId == _clientId ? "" : GetChannelMemberName(channelId, m.SenderId),
-                    Timestamp = DateTime.Parse(m.Timestamp, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind).ToLocalTime()
-                }, prepend: loadMore);
-                continue;
-            }
-            if (m.ContentType != "Text" || string.IsNullOrEmpty(m.Ciphertext)) continue;
-            string? plainText = _channelKeys.DecryptHistoryText(channelId, m.SenderId, m.ChainIteration,
+            var msg = BuildHistoryDialogMessage(channelId, m);
+            if (msg == null) continue;
+            if (AddChannelMessage(channelId, msg, loadMore ? insertIndex : null))
+                insertIndex++;
+        }
+
+        bool hasUndecryptedText = missingKey && messages.Any(m => m.ContentType == "Text" && !string.IsNullOrEmpty(m.Ciphertext));
+        return !hasUndecryptedText;
+    }
+
+    private DialogMessage? BuildHistoryDialogMessage(string channelId, ChannelMessageDto m)
+    {
+        DateTime localTime = DateTime.Parse(m.Timestamp, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind).ToLocalTime();
+        bool isOutgoing = m.SenderId == _clientId;
+        string senderName = isOutgoing ? "" : GetChannelMemberName(channelId, m.SenderId);
+
+        string? plainText = null;
+        if (m.ContentType == "Text" && !string.IsNullOrEmpty(m.Ciphertext))
+        {
+            plainText = _channelKeys.DecryptHistoryText(channelId, m.SenderId, m.ChainIteration,
                 m.Nonce ?? "", m.Ciphertext, m.Tag ?? "");
-            if (plainText == null)
+            if (plainText != null)
+            {
+                // Сдвигаем курсор ratchet, чтобы после перезапуска следующие сообщения не повторяли ChainIteration
+                _channelCrypto.AdvanceCursorPast(channelId, m.SenderId, m.ChainIteration);
+            }
+            else if (!m.IsDeleted)
             {
                 Log.Warning("History skipped: no GroupKey or bad tag channelId={ChannelId} messageId={MessageId}",
                     channelId, m.MessageId);
-                continue;
+                return null;
             }
+        }
 
-            AddChannelMessage(channelId, new DialogMessage
+        if (m.IsDeleted)
+        {
+            return new DialogMessage
             {
                 Id = m.MessageId,
                 SenderId = m.SenderId,
-                Text = plainText,
+                Text = "Сообщение удалено",
                 ContentType = "Text",
-                Status = "",
-                IsOutgoing = m.SenderId == _clientId,
-                SenderName = m.SenderId == _clientId ? "" : GetChannelMemberName(channelId, m.SenderId),
-                Timestamp = DateTime.Parse(m.Timestamp, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind).ToLocalTime()
-            }, prepend: loadMore);
+                Status = isOutgoing ? "✓" : "",
+                RawStatus = isOutgoing ? "Sent" : "",
+                IsOutgoing = isOutgoing,
+                SenderName = senderName,
+                Timestamp = localTime
+            };
         }
+
+        if (m.ContentType == "File")
+        {
+            return new DialogMessage
+            {
+                Id = m.MessageId,
+                SenderId = m.SenderId,
+                FilePath = m.FileName ?? "file",
+                FileSizeText = ChatTexts.FormatFileSize(m.FileSize),
+                ContentType = "File",
+                Status = isOutgoing ? "✓" : "",
+                RawStatus = isOutgoing ? "Sent" : "",
+                IsOutgoing = isOutgoing,
+                SenderName = senderName,
+                Timestamp = localTime,
+                ReplyToMessageId = m.ReplyToMessageId
+            };
+        }
+
+        if (plainText == null) return null;
+
+        return new DialogMessage
+        {
+            Id = m.MessageId,
+            SenderId = m.SenderId,
+            Text = plainText,
+            ContentType = "Text",
+            Status = isOutgoing ? "✓" : "",
+            RawStatus = isOutgoing ? "Sent" : "",
+            IsOutgoing = isOutgoing,
+            SenderName = senderName,
+            Timestamp = localTime,
+            ReplyToMessageId = m.ReplyToMessageId
+        };
     }
 
-    private void AddChannelMessage(string channelId, DialogMessage msg, bool prepend = false)
+    private bool AddChannelMessage(string channelId, DialogMessage msg, int? insertAt = null)
     {
         if (!_allChannelMessages.ContainsKey(channelId))
             _allChannelMessages[channelId] = new ObservableCollection<DialogMessage>();
-        if (_allChannelMessages[channelId].Any(m => m.Id == msg.Id)) return;
-        if (prepend) _allChannelMessages[channelId].Insert(0, msg);
-        else _allChannelMessages[channelId].Add(msg);
+        var col = _allChannelMessages[channelId];
+        if (col.Any(m => m.Id == msg.Id)) return false;
+
+        if (string.IsNullOrEmpty(msg.ReplyPreview))
+            ApplyReplyPreview(msg, col);
+        if (insertAt.HasValue) col.Insert(Math.Clamp(insertAt.Value, 0, col.Count), msg);
+        else col.Add(msg);
         if (SelectedChat is ChannelItem ch && ch.Id == channelId)
-            CurrentMessages = _allChannelMessages[channelId];
+            CurrentMessages = col;
+        return true;
     }
 
     private void OnIncomingChannelMessage(IncomingChannelMessagePayload msg)
@@ -194,7 +248,8 @@ public partial class MainViewModel
             SenderId = _clientId,
             Text = text,
             ContentType = "Text",
-            Status = "",
+            Status = "◷",
+            RawStatus = "Sending",
             IsOutgoing = true,
             Timestamp = DateTime.Now,
             ReplyToMessageId = _replyToMessageId
@@ -218,6 +273,9 @@ public partial class MainViewModel
             ReplyToMessageId = _replyToMessageId
         });
 
+        outgoing.ApplyStatus("Sent", ChatTexts.MapStatusGlyph("Sent"));
+        RefreshCurrentView();
+
         Log.Information("Channel message sent channelId={ChannelId} length={Length} iteration={Iteration} messageId={MessageId}",
             channelId, text.Length, iteration, msgId);
 
@@ -225,7 +283,7 @@ public partial class MainViewModel
         ClearReply();
     }
 
-    /// <summary>Отправка файла в канал: ≤10 МБ, шифрование MessageKey из ratchet.</summary>
+    /// <summary>Отправка файла в канал: ≤MaxFileBytes, шифрование MessageKey из ratchet.</summary>
     private async Task SendChannelFileAsync()
     {
         if (SelectedChat is not ChannelItem channel)
@@ -233,16 +291,14 @@ public partial class MainViewModel
             _dialogs.ShowInfo(LocalizationSource.Get("SelectChannel"), LocalizationSource.Get("Info"));
             return;
         }
-
-        var next = _channelCrypto.GetNextMessageKey(channel.Id, _clientId);
-        if (next == null)
-        {
-            _dialogs.ShowInfo("Ключ канала ещё не получен — дождитесь доставки от владельца.", "Каналы");
-            return;
-        }
         if (channel is { CanPost: false })
         {
             _dialogs.ShowInfo(LocalizationSource.Get("ChannelReadOnlyHint"), LocalizationSource.Get("MenuChannels"));
+            return;
+        }
+        if (!_channelCrypto.HasGroupKey(channel.Id))
+        {
+            _dialogs.ShowInfo("Ключ канала ещё не получен — дождитесь доставки от владельца.", "Каналы");
             return;
         }
 
@@ -252,7 +308,14 @@ public partial class MainViewModel
         var file = new FileInfo(path);
         if (file.Length > ProtocolLimits.MaxFileBytes)
         {
-            _dialogs.ShowError("Файл больше 10 МБ.", "Ошибка");
+            _dialogs.ShowError($"Файл больше {ProtocolLimits.MaxFileBytes / (1024 * 1024)} МБ.", "Ошибка");
+            return;
+        }
+
+        var next = _channelCrypto.GetNextMessageKey(channel.Id, _clientId);
+        if (next == null)
+        {
+            _dialogs.ShowInfo("Ключ канала ещё не получен — дождитесь доставки от владельца.", "Каналы");
             return;
         }
 
@@ -260,21 +323,27 @@ public partial class MainViewModel
         {
             var (messageKey, iteration) = next.Value;
             byte[] fileData = await File.ReadAllBytesAsync(path);
-            var (ct, nonce, tag) = _crypto.AesGcmEncrypt(messageKey, fileData);
+            var (ctB64, nonceB64, tagB64) = await Task.Run(() =>
+            {
+                var (ct, nonce, tag) = _crypto.AesGcmEncrypt(messageKey, fileData);
+                return (Convert.ToBase64String(ct), Convert.ToBase64String(nonce), Convert.ToBase64String(tag));
+            });
             string msgId = Guid.NewGuid().ToString();
             string fileName = Path.GetFileName(path);
 
-            AddChannelMessage(channel.Id, new DialogMessage
+            var outgoingFile = new DialogMessage
             {
                 Id = msgId,
                 SenderId = _clientId,
                 FilePath = fileName,
                 FileSizeText = ChatTexts.FormatFileSize(fileData.Length),
                 ContentType = "File",
-                Status = "",
+                Status = "◷",
+                RawStatus = "Sending",
                 IsOutgoing = true,
                 Timestamp = DateTime.Now
-            });
+            };
+            AddChannelMessage(channel.Id, outgoingFile);
 
             await _network.SendChannelMessageAsync(new SendChannelMessagePayload
             {
@@ -283,15 +352,18 @@ public partial class MainViewModel
                 ChainIteration = iteration,
                 EncryptedData = new EncryptedData
                 {
-                    Nonce = Convert.ToBase64String(nonce),
-                    Ciphertext = Convert.ToBase64String(ct),
-                    Tag = Convert.ToBase64String(tag)
+                    Nonce = nonceB64,
+                    Ciphertext = ctB64,
+                    Tag = tagB64
                 },
                 ContentType = "File",
                 FileName = fileName,
                 FileSize = fileData.Length,
                 FileTransferId = Guid.NewGuid().ToString()
             });
+
+            outgoingFile.ApplyStatus("Sent", ChatTexts.MapStatusGlyph("Sent"));
+            RefreshCurrentView();
 
             Log.Information("Channel file sent channelId={ChannelId} {FileName} ({Size}B) iteration={Iteration} messageId={MessageId}",
                 channel.Id, fileName, fileData.Length, iteration, msgId);
@@ -569,7 +641,7 @@ public partial class MainViewModel
             var msg = _allDialogs.Values.SelectMany(c => c).FirstOrDefault(m => m.Id == status.MessageId);
             if (msg != null)
             {
-                msg.Status = ChatTexts.MapStatusGlyph(status.Status);
+                msg.ApplyStatus(status.Status, ChatTexts.MapStatusGlyph(status.Status));
                 RefreshCurrentView();
             }
         });
@@ -606,14 +678,18 @@ public partial class MainViewModel
                     ApplyReplyPreview(incoming, col);
                 AddMessage(msg.SenderId, incoming);
 
-                // счётчик непрочитанных: сообщение пришло не в открытый диалог
-                if (SelectedChat is ChannelItem || _currentContactId != msg.SenderId)
+                // счётчик непрочитанных и Ack: если этот диалог сейчас открыт — сразу помечаем Read
+                bool isChatOpen = SelectedChat is not ChannelItem && _currentContactId == msg.SenderId;
+                if (!isChatOpen)
                 {
                     var contact = _contacts.FirstOrDefault(c => c.Id == msg.SenderId);
                     if (contact != null) contact.UnreadCount++;
+                    _ = _network.AckAsync(new AckPayload { MessageId = msg.MessageId, Status = "Delivered" });
                 }
-
-                _ = _network.AckAsync(new AckPayload { MessageId = msg.MessageId, Status = "Delivered" });
+                else
+                {
+                    _ = _network.AckAsync(new AckPayload { MessageId = msg.MessageId, Status = "Read" });
+                }
             }
             else if (msg.ContentType == "File")
             {
@@ -639,10 +715,21 @@ public partial class MainViewModel
                                     FileSizeText = ChatTexts.FormatFileSize(new FileInfo(path).Length),
                                     ContentType = "File",
                                     Status = "✓✓",
+                                    RawStatus = "Delivered",
                                     IsOutgoing = false,
                                     Timestamp = DateTime.Now
                                 });
-                                _ = _network.AckAsync(new AckPayload { MessageId = messageId, Status = "Delivered" });
+                                bool isChatOpen = SelectedChat is not ChannelItem && _currentContactId == senderId;
+                                if (!isChatOpen)
+                                {
+                                    var contact = _contacts.FirstOrDefault(c => c.Id == senderId);
+                                    if (contact != null) contact.UnreadCount++;
+                                    _ = _network.AckAsync(new AckPayload { MessageId = messageId, Status = "Delivered" });
+                                }
+                                else
+                                {
+                                    _ = _network.AckAsync(new AckPayload { MessageId = messageId, Status = "Read" });
+                                }
                             });
                         });
                     }
@@ -652,26 +739,6 @@ public partial class MainViewModel
                         RunOnUi(() => _dialogs.ShowError($"Ошибка приёма файла: {ex.Message}", "Ошибка"));
                     }
                 });
-            }
-        });
-    }
-
-    /// <summary>Контакт не найден (результат AddContact) — убрать из списка, диалог закрыть.</summary>
-    private void RemoveUnknownContact(int contactId)
-    {
-        RunOnUi(() =>
-        {
-            _dialogs.ShowError($"Сотрудник с ID {contactId} не найден на сервере.", "Ошибка");
-            var contact = _contacts.FirstOrDefault(c => c.Id == contactId);
-            if (contact != null)
-            {
-                _contacts.Remove(contact);
-                if (_allDialogs.ContainsKey(contactId)) _allDialogs.Remove(contactId);
-                if (_currentContactId == contactId)
-                {
-                    _currentContactId = -1;
-                    CurrentMessages = null;
-                }
             }
         });
     }
@@ -761,7 +828,8 @@ public partial class MainViewModel
                 ReceiverId = _currentContactId,
                 Text = text,
                 ContentType = "Text",
-                Status = "Отправка...",
+                Status = "◷",
+                RawStatus = "Sending",
                 IsOutgoing = true,
                 Timestamp = DateTime.Now,
                 ReplyToMessageId = _replyToMessageId
@@ -802,6 +870,16 @@ public partial class MainViewModel
         }
         try
         {
+            string? path = _dialogs.PickFile("Выберите файл", "Все файлы|*.*");
+            if (path == null) return;
+
+            var file = new FileInfo(path);
+            if (file.Length > ProtocolLimits.MaxFileBytes)
+            {
+                _dialogs.ShowError($"Файл больше {ProtocolLimits.MaxFileBytes / (1024 * 1024)} МБ.", "Ошибка");
+                return;
+            }
+
             var prepared = await _direct.PrepareFileAsync(_currentContactId);
             if (prepared == null)
             {
@@ -809,25 +887,24 @@ public partial class MainViewModel
                 return;
             }
 
-            string? path = _dialogs.PickFile("Выберите файл", "Все файлы|*.*");
-            if (path == null) return;
-
-            string msgId = await _fileTransfer.SendFileAsync(
-                _currentContactId, path, prepared.Value.SessionKey,
-                prepared.Value.EncryptedKey, prepared.Value.EncryptedKeySelf);
-
+            string msgId = Guid.NewGuid().ToString();
             AddMessage(_currentContactId, new DialogMessage
             {
                 Id = msgId,
                 SenderId = _clientId,
                 ReceiverId = _currentContactId,
                 FilePath = Path.GetFileName(path),
-                FileSizeText = ChatTexts.FormatFileSize(new FileInfo(path).Length),
+                FileSizeText = ChatTexts.FormatFileSize(file.Length),
                 ContentType = "File",
-                Status = "Отправка...",
+                Status = "◷",
+                RawStatus = "Sending",
                 IsOutgoing = true,
                 Timestamp = DateTime.Now
             });
+
+            await _fileTransfer.SendFileAsync(
+                _currentContactId, path, prepared.Value.SessionKey,
+                prepared.Value.EncryptedKey, prepared.Value.EncryptedKeySelf, msgId);
         }
         catch (Exception ex)
         {

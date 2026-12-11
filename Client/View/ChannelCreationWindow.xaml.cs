@@ -15,7 +15,7 @@ public partial class ChannelCreationWindow : Window
 
     public string ChannelName => _vm.ChannelName.Trim();
     public string ChannelType => _vm.ChannelType;
-    public List<int> SelectedMemberIds => _vm.SelectedMemberIds;
+    public List<string> SelectedMemberUsernames => _vm.SelectedMemberUsernames;
 
     public ChannelCreationWindow(IEnumerable<ContactItem> contacts, IDialogService dialogs)
     {

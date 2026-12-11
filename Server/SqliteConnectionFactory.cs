@@ -61,12 +61,14 @@ public sealed class SqliteConnectionFactory : IDbConnectionFactory
                 PasswordHash TEXT,
                 Salt TEXT,
                 PublicKey TEXT NOT NULL,
-                UserName TEXT DEFAULT 'User',
+                Username TEXT NOT NULL,
+                DisplayName TEXT NOT NULL DEFAULT 'User',
                 Role TEXT NOT NULL DEFAULT 'Employee',
                 IsActive INTEGER NOT NULL DEFAULT 1,
                 Status TEXT NOT NULL DEFAULT '',
                 AvatarPath TEXT
             );
+            CREATE UNIQUE INDEX IF NOT EXISTS IX_Clients_Username ON Clients(Username COLLATE NOCASE);
             CREATE TABLE IF NOT EXISTS Messages (
                 Id INTEGER PRIMARY KEY AUTOINCREMENT,
                 MessageId TEXT UNIQUE NOT NULL,
@@ -111,8 +113,8 @@ public sealed class SqliteConnectionFactory : IDbConnectionFactory
         using (var sysCmd = conn.CreateCommand())
         {
             sysCmd.CommandText = @"
-                INSERT OR IGNORE INTO Clients (Id, Email, PasswordHash, Salt, PublicKey, UserName, Role, IsActive)
-                VALUES (0, 'system@channel.internal', '', '', 'SYSTEM', 'Channel System', 'System', 0);";
+                INSERT OR IGNORE INTO Clients (Id, Email, PasswordHash, Salt, PublicKey, Username, DisplayName, Role, IsActive)
+                VALUES (0, 'system@channel.internal', '', '', 'SYSTEM', 'system', 'Channel System', 'System', 0);";
             sysCmd.ExecuteNonQuery();
         }
 

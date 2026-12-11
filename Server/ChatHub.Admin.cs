@@ -112,6 +112,11 @@ public partial class ChatHub
             WriteAudit(uid, "ChangePassword", uid, "WrongPassword");
             return new SimpleStatusPayload { Status = "WrongPassword" };
         }
+        if (p.NewPassword == p.CurrentPassword)
+        {
+            WriteAudit(uid, "ChangePassword", uid, "SamePassword");
+            return new SimpleStatusPayload { Status = "SamePassword" };
+        }
         if (!Validators.IsValidPassword(p.NewPassword))
             return new SimpleStatusPayload { Status = "WeakPassword" };
 

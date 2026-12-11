@@ -121,24 +121,87 @@ public partial class ChatHub
         if (!IsAdmin() && !_channels.IsChannelMember(p.ChannelId, uid))
             return new SimpleStatusPayload { Status = "NotFound" };
         if (!IsChannelManager(p.ChannelId, uid)) return new SimpleStatusPayload { Status = "Forbidden" };
-        if (p.UserId <= 0 || !_users.UserExists(p.UserId))
+
+        string normUsername = Validators.NormalizeUsername(p.Username);
+        if (!Validators.ValidateUsername(normUsername))
+            return new SimpleStatusPayload { Status = "InvalidUsername" };
+
+        var target = await _users.GetByUsernameAsync(normUsername);
+        if (target == null)
             return new SimpleStatusPayload { Status = "NotFound" };
-        if (_channels.IsChannelMember(p.ChannelId, p.UserId))
+        if (_channels.IsChannelMember(p.ChannelId, target.Id))
             return new SimpleStatusPayload { Status = "AlreadyMember" };
 
-        _channels.AddChannelMemberToChannel(p.ChannelId, p.UserId);
+        _channels.AddChannelMemberToChannel(p.ChannelId, target.Id);
 
-        var targetConns = _registry.GetConnections(p.UserId);
+        var targetConns = _registry.GetConnections(target.Id);
         foreach (var connId in targetConns)
             await Groups.AddToGroupAsync(connId, p.ChannelId);
 
         await Clients.Group(p.ChannelId).SendAsync("ChannelMemberAdded",
-            new ChannelMemberAddedPayload { ChannelId = p.ChannelId, UserId = p.UserId });
+            new ChannelMemberAddedPayload { ChannelId = p.ChannelId, UserId = target.Id });
 
-        WriteAudit(uid, "AddChannelMember", p.UserId, "Ok");
+        WriteAudit(uid, "AddChannelMember", target.Id, "Ok");
         _log.ForContext("Audit", true).Information(
-            "AUDIT {Action} userId={UserId} channelId={ChannelId} targetId={TargetId}",
-            "AddChannelMember", uid, p.ChannelId, p.UserId);
+            "AUDIT {Action} userId={UserId} channelId={ChannelId} targetId={TargetId} username={Username}",
+            "AddChannelMember", uid, p.ChannelId, target.Id, target.Username);
+
+        return new SimpleStatusPayload { Status = "Ok" };
+    }
+
+    /// <summary>Выход текущего пользователя из канала или группы (удаление из состава участников).</summary>
+    public async Task<SimpleStatusPayload> ExitChannel(JoinChannelPayload? p)
+    {
+        if (UserId is not int uid) return new SimpleStatusPayload { Status = "Forbidden" };
+        if (p == null || !_channels.ChannelExists(p.ChannelId) || !_channels.IsChannelMember(p.ChannelId, uid))
+            return new SimpleStatusPayload { Status = "NotFound" };
+        if (uid == _channels.GetChannelOwnerId(p.ChannelId))
+            return new SimpleStatusPayload { Status = "CannotRemoveOwner" };
+
+        _channels.RemoveChannelMemberFromChannel(p.ChannelId, uid);
+        _channels.DeleteChannelKey(p.ChannelId, uid);
+
+        foreach (var connId in _registry.GetConnections(uid))
+            await Groups.RemoveFromGroupAsync(connId, p.ChannelId);
+
+        await Clients.Group(p.ChannelId).SendAsync("ChannelMemberRemoved",
+            new ChannelMemberRemovedPayload { ChannelId = p.ChannelId, UserId = uid });
+
+        WriteAudit(uid, "ExitChannel", uid, "Ok");
+        _log.ForContext("Audit", true).Information(
+            "AUDIT {Action} userId={UserId} channelId={ChannelId}",
+            "ExitChannel", uid, p.ChannelId);
+
+        return new SimpleStatusPayload { Status = "Ok" };
+    }
+
+    /// <summary>Полное удаление канала/группы владельцем (или серверным Admin).</summary>
+    public async Task<SimpleStatusPayload> DeleteChannel(JoinChannelPayload? p)
+    {
+        if (UserId is not int uid) return new SimpleStatusPayload { Status = "Forbidden" };
+        if (p == null || !_channels.ChannelExists(p.ChannelId))
+            return new SimpleStatusPayload { Status = "NotFound" };
+        if (!IsAdmin() && !_channels.IsChannelMember(p.ChannelId, uid))
+            return new SimpleStatusPayload { Status = "NotFound" };
+        if (!IsChannelOwnerLike(p.ChannelId, uid))
+            return new SimpleStatusPayload { Status = "Forbidden" };
+
+        var members = _channels.GetChannelMembers(p.ChannelId);
+        await Clients.Group(p.ChannelId).SendAsync("ChannelDeleted",
+            new ChannelDeletedPayload { ChannelId = p.ChannelId });
+
+        foreach (var member in members)
+        {
+            foreach (var connId in _registry.GetConnections(member.UserId))
+                await Groups.RemoveFromGroupAsync(connId, p.ChannelId);
+        }
+
+        _channels.DeleteChannel(p.ChannelId);
+
+        WriteAudit(uid, "DeleteChannel", null, "Ok");
+        _log.ForContext("Audit", true).Information(
+            "AUDIT {Action} userId={UserId} channelId={ChannelId}",
+            "DeleteChannel", uid, p.ChannelId);
 
         return new SimpleStatusPayload { Status = "Ok" };
     }
@@ -191,7 +254,11 @@ public partial class ChatHub
 
         _channels.SaveChannelKey(p.ChannelId, p.TargetId, p.Version, p.EncryptedKey);
 
-        var conns = _registry.GetConnections(p.TargetId);
+        // Не возвращаем ключ на то же самое соединение (если отправитель сохранял копию для себя),
+        // но доставляем на остальные открытые соединения получателя.
+        var conns = _registry.GetConnections(p.TargetId)
+            .Where(c => c != Context.ConnectionId)
+            .ToList();
         if (conns.Count > 0)
         {
             await Clients.Clients(conns).SendAsync("GroupKeyDelivery",

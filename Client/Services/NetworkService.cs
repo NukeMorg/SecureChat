@@ -38,15 +38,41 @@ public class NetworkService : INetworkService
     public event Action<ChannelMemberAddedPayload>? OnChannelMemberAdded;
     public event Action<ChannelMemberRemovedPayload>? OnChannelMemberRemoved;
     public event Action<ChannelMemberRoleChangedPayload>? OnChannelMemberRoleChanged;
+    public event Action<ChannelDeletedPayload>? OnChannelDeleted;
     public event Action<IncomingChannelMessagePayload>? OnIncomingChannelMessage;
     public event Action<MessageEditedPayload>? OnMessageEdited;
     public event Action<MessageDeletedPayload>? OnMessageDeleted;
 
     public bool IsConnected => _hub?.State == HubConnectionState.Connected;
 
+    /// <summary>Адрес сервера, к которому реально выполнено последнее подключение (после fallback).</summary>
+    public string ActiveServerUrl { get; private set; } = "";
+
     // ---------- Подключение ----------
 
-    public async Task ConnectAsync(string serverUrl)
+    /// <inheritdoc />
+    public async Task ConnectAsync(string serverUrl, string? fallbackUrl = null)
+    {
+        // fallback не требуется: не задан или приводит к тому же хаб-адресу (Server:Url = localhost в dev)
+        bool tryFallback = fallbackUrl != null &&
+            !string.Equals(NormalizeHubUrl(serverUrl), NormalizeHubUrl(fallbackUrl!), StringComparison.OrdinalIgnoreCase);
+
+        try
+        {
+            await ConnectCoreAsync(serverUrl, raiseOnError: !tryFallback);
+            return;
+        }
+        catch (Exception ex)
+        {
+            if (!tryFallback) throw;
+            // провал основного адреса — молча для пользователя, только Warning в лог
+            Log.Warning(ex, "Connect to {Url} failed, retrying on fallback {Fallback}", serverUrl, fallbackUrl);
+        }
+
+        await ConnectCoreAsync(fallbackUrl!);
+    }
+
+    private async Task ConnectCoreAsync(string serverUrl, bool raiseOnError = true)
     {
         if (IsConnected) return;
 
@@ -65,18 +91,24 @@ public class NetworkService : INetworkService
                 })
                 .Build();
 
+            _hub.ServerTimeout = TimeSpan.FromMinutes(2);
+            _hub.KeepAliveInterval = TimeSpan.FromSeconds(15);
+            _hub.HandshakeTimeout = TimeSpan.FromSeconds(30);
+
             RegisterHandlers();
             _hub.Reconnected += OnHubReconnected;
             _hub.Closed += OnHubClosed;
 
             await _hub.StartAsync();
+            ActiveServerUrl = serverUrl;
             Log.Information("Connected to {Url}", hubUrl);
             OnConnected?.Invoke();
         }
         catch (Exception ex)
         {
             Log.Error(ex, "Failed to connect to {Url}", hubUrl);
-            OnError?.Invoke($"Ошибка подключения к {hubUrl}: {ex.Message}");
+            if (raiseOnError)
+                OnError?.Invoke($"Ошибка подключения к {hubUrl}: {ex.Message}");
             Disconnect();
             throw;
         }
@@ -140,6 +172,12 @@ public class NetworkService : INetworkService
     public Task<AddContactResponsePayload?> AddContactAsync(AddContactPayload payload) =>
         InvokeWithResultAsync<AddContactResponsePayload>("AddContact", payload);
 
+    public Task<SimpleStatusPayload?> RemoveContactAsync(RemoveContactPayload payload) =>
+        InvokeWithResultAsync("RemoveContact", payload);
+
+    public Task<SimpleStatusPayload?> ClearDirectHistoryAsync(ClearDirectHistoryPayload payload) =>
+        InvokeWithResultAsync("ClearDirectHistory", payload);
+
     public Task UpdateProfileAsync(UpdateProfilePayload payload) => InvokeAsync("UpdateProfile", payload);
 
     // ---------- Администрирование (request/response через возвращаемое значение) ----------
@@ -186,6 +224,12 @@ public class NetworkService : INetworkService
 
     public Task<SimpleStatusPayload?> LeaveChannelAsync(JoinChannelPayload payload) =>
         InvokeWithResultAsync("LeaveChannel", payload);
+
+    public Task<SimpleStatusPayload?> ExitChannelAsync(JoinChannelPayload payload) =>
+        InvokeWithResultAsync("ExitChannel", payload);
+
+    public Task<SimpleStatusPayload?> DeleteChannelAsync(JoinChannelPayload payload) =>
+        InvokeWithResultAsync("DeleteChannel", payload);
 
     public Task<SimpleStatusPayload?> AddChannelMemberAsync(AddChannelMemberPayload payload) =>
         InvokeWithResultAsync("AddChannelMember", payload);
@@ -299,6 +343,7 @@ public class NetworkService : INetworkService
         hub.On<ChannelMemberAddedPayload>("ChannelMemberAdded", p => OnChannelMemberAdded?.Invoke(p));
         hub.On<ChannelMemberRemovedPayload>("ChannelMemberRemoved", p => OnChannelMemberRemoved?.Invoke(p));
         hub.On<ChannelMemberRoleChangedPayload>("ChannelMemberRoleChanged", p => OnChannelMemberRoleChanged?.Invoke(p));
+        hub.On<ChannelDeletedPayload>("ChannelDeleted", p => OnChannelDeleted?.Invoke(p));
         hub.On<IncomingChannelMessagePayload>("IncomingChannelMessage", p => OnIncomingChannelMessage?.Invoke(p));
         hub.On<MessageEditedPayload>("MessageEdited", p => OnMessageEdited?.Invoke(p));
         hub.On<MessageDeletedPayload>("MessageDeleted", p => OnMessageDeleted?.Invoke(p));

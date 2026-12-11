@@ -39,6 +39,11 @@ public partial class PasswordDialogViewModel : ObservableObject
             _dialogs.ShowWarning("Введите новый пароль.", "Смена пароля");
             return;
         }
+        if (NewPassword == CurrentPassword)
+        {
+            _dialogs.ShowWarning("Новый пароль должен отличаться от текущего.", "Смена пароля");
+            return;
+        }
         if (NewPassword != ConfirmPassword)
         {
             _dialogs.ShowWarning("Новые пароли не совпадают.", "Смена пароля");

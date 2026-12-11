@@ -39,6 +39,10 @@ public interface IChannelRepository
 
     void SaveChannelKey(string channelId, int userId, long version, string encryptedKey);
     (long version, string encryptedKey)? GetChannelKey(string channelId, int userId);
+    void DeleteChannelKey(string channelId, int userId);
+
+    /// <summary>Полное удаление канала (ключи, участники, сообщения, запись канала) в одной транзакции.</summary>
+    void DeleteChannel(string channelId);
 
     /// <summary>Удаление пользователя из всех каналов (при бане). Возвращает затронутые каналы.</summary>
     List<string> DeleteUserFromAllChannels(int userId);
@@ -200,7 +204,8 @@ public sealed class ChannelRepository : IChannelRepository
         using var conn = _factory.OpenConnection();
         var cmd = conn.CreateCommand();
         cmd.CommandText = @"
-            SELECT c.Id, c.Name, c.OwnerId, COALESCE(u.UserName, 'User'),
+            SELECT c.Id, c.Name, c.OwnerId, COALESCE(u.Username, ''),
+                   COALESCE(NULLIF(u.DisplayName, ''), u.Username, 'User'),
                    (SELECT COUNT(*) FROM ChannelMembers mm WHERE mm.ChannelId = c.Id),
                    COALESCE(c.Type, 'Group'), m.Role
             FROM Channels c
@@ -216,10 +221,11 @@ public sealed class ChannelRepository : IChannelRepository
                 Id = reader.GetString(0),
                 Name = reader.GetString(1),
                 OwnerId = reader.GetInt32(2),
-                OwnerName = reader.GetString(3),
-                MembersCount = (int)reader.GetInt64(4),
-                Type = reader.GetString(5),
-                MyRole = reader.GetString(6)
+                OwnerUsername = reader.GetString(3),
+                OwnerDisplayName = reader.GetString(4),
+                MembersCount = (int)reader.GetInt64(5),
+                Type = reader.GetString(6),
+                MyRole = reader.GetString(7)
             });
         }
         return list;
@@ -231,7 +237,8 @@ public sealed class ChannelRepository : IChannelRepository
         using var conn = _factory.OpenConnection();
         var cmd = conn.CreateCommand();
         cmd.CommandText = @"
-            SELECT m.UserId, COALESCE(c.UserName, 'User'), m.Role
+            SELECT m.UserId, COALESCE(c.Username, ''),
+                   COALESCE(NULLIF(c.DisplayName, ''), c.Username, 'User'), m.Role
             FROM ChannelMembers m
             LEFT JOIN Clients c ON c.Id = m.UserId
             WHERE m.ChannelId = @c
@@ -243,8 +250,9 @@ public sealed class ChannelRepository : IChannelRepository
             list.Add(new ChannelMemberDto
             {
                 UserId = reader.GetInt32(0),
-                UserName = reader.GetString(1),
-                Role = reader.GetString(2)
+                Username = reader.GetString(1),
+                DisplayName = reader.GetString(2),
+                Role = reader.GetString(3)
             });
         }
         return list;
@@ -276,6 +284,40 @@ public sealed class ChannelRepository : IChannelRepository
         using var reader = cmd.ExecuteReader();
         if (!reader.Read()) return null;
         return (reader.GetInt64(0), reader.GetString(1));
+    }
+
+    public void DeleteChannelKey(string channelId, int userId)
+    {
+        using var conn = _factory.OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "DELETE FROM ChannelKeys WHERE ChannelId = @c AND UserId = @u";
+        cmd.Parameters.AddWithValue("@c", channelId);
+        cmd.Parameters.AddWithValue("@u", userId);
+        cmd.ExecuteNonQuery();
+    }
+
+    public void DeleteChannel(string channelId)
+    {
+        using var conn = _factory.OpenConnection();
+        using var tx = conn.BeginTransaction();
+
+        foreach (string sql in new[]
+        {
+            "DELETE FROM ChannelKeys WHERE ChannelId = @c",
+            "DELETE FROM ChannelMembers WHERE ChannelId = @c",
+            "DELETE FROM Messages WHERE ChannelId = @c",
+            "DELETE FROM Channels WHERE Id = @c"
+        })
+        {
+            using var cmd = conn.CreateCommand();
+            cmd.Transaction = tx;
+            cmd.CommandText = sql;
+            cmd.Parameters.AddWithValue("@c", channelId);
+            cmd.ExecuteNonQuery();
+        }
+
+        tx.Commit();
+        Log.Debug("Channel deleted channelId={ChannelId}", channelId);
     }
 
     public List<string> DeleteUserFromAllChannels(int userId)

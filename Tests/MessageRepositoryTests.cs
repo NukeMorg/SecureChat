@@ -67,6 +67,20 @@ public class MessageRepositoryTests : DatabaseTestBase
     }
 
     [Fact]
+    public void UpdateMessageStatus_ReadCannotRegressToDelivered()
+    {
+        int alice = RegisterTestUser("noregress@test.local");
+        int bob = RegisterTestUser("noregress2@test.local");
+        SaveTextMessage("m-noregress-1", alice, bob);
+
+        Messages.UpdateMessageStatus("m-noregress-1", "Read", receiverId: bob);
+        Messages.UpdateMessageStatus("m-noregress-1", "Delivered", receiverId: bob);
+
+        var history = Messages.GetHistoryPage(alice, bob, beforeTimestamp: null, limit: 50);
+        Assert.Equal("Read", history.messages.Single(m => m.MessageId == "m-noregress-1").Status);
+    }
+
+    [Fact]
     public void SaveMessage_DuplicateId_DoesNotOverwrite()
     {
         int alice = RegisterTestUser("dupmsg@test.local");
@@ -218,5 +232,26 @@ public class MessageRepositoryTests : DatabaseTestBase
         // сообщения канала не попадают в Direct-историю
         var (direct, _) = Messages.GetHistoryPage(owner, member, beforeTimestamp: null, limit: 50);
         Assert.Empty(direct);
+    }
+
+    [Fact]
+    public void ChannelMessages_PreservesReplyToAndSoftDelete()
+    {
+        int owner = RegisterTestUser("chrep-owner@test.local");
+        string channelId = Channels.CreateChannel("Канал ответов", owner, "Channel")!;
+
+        Messages.SaveChannelMessage("cm-orig", channelId, owner, "n", "c1", "t",
+            "Text", null, 0, null, chainIteration: 0);
+        Thread.Sleep(5);
+        Messages.SaveChannelMessage("cm-reply", channelId, owner, "n", "c2", "t",
+            "Text", null, 0, null, chainIteration: 1, replyToMessageId: "cm-orig");
+        Messages.SoftDeleteMessage("cm-orig");
+
+        var (messages, _) = Messages.GetChannelHistoryPage(channelId, beforeTimestamp: null, limit: 50);
+        var orig = messages.Single(m => m.MessageId == "cm-orig");
+        var reply = messages.Single(m => m.MessageId == "cm-reply");
+
+        Assert.True(orig.IsDeleted);
+        Assert.Equal("cm-orig", reply.ReplyToMessageId);
     }
 }

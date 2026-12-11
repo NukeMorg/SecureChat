@@ -102,14 +102,18 @@ public class ChatHubIntegrationTests : IAsyncLifetime
             .WithUrl(_hubUrl)
             .Build();
 
+    private int _userSeq;
+
     /// <summary>Регистрация + выпуск JWT-сессии (как это делает ChatHub при входе).</summary>
-    private (int id, string token) RegisterAndIssue(string email, string password, string name, string publicKey)
+    private (int id, string username, string token) RegisterAndIssue(
+        string email, string password, string displayName, string publicKey, string? username = null)
     {
-        int id = _users.RegisterUser(email, password, name, publicKey)
+        string finalUsername = username ?? $"user_{System.Threading.Interlocked.Increment(ref _userSeq)}";
+        int id = _users.RegisterUser(email, password, finalUsername, displayName, publicKey)
             ?? throw new InvalidOperationException($"RegisterUser failed for {email}");
-        var issued = _tokens.Issue(id, name, "Employee");
+        var issued = _tokens.Issue(id, displayName, "Employee");
         _sessions.Create(id, issued);
-        return (id, issued.Token);
+        return (id, finalUsername, issued.Token);
     }
 
     private string? GetLatestVerificationCode(string email) =>
@@ -146,23 +150,52 @@ public class ChatHubIntegrationTests : IAsyncLifetime
             {
                 Email = email,
                 Password = "StrongPassword1!",
-                UserName = "NewUser",
+                Username = "New_User",
+                DisplayName = "New User",
                 PublicKey = "-----BEGIN PUBLIC KEY-----TEST-----END PUBLIC KEY-----",
                 Code = code
             });
 
         Assert.Equal("Ok", regResp.Status);
         Assert.True(regResp.AssignedId > 0);
+        Assert.Equal("new_user", regResp.Username);
+        Assert.Equal("New User", regResp.DisplayName);
         Assert.False(string.IsNullOrEmpty(regResp.Token));
         Assert.Equal(2, regResp.Token.Count(c => '.' == c)); // JWT: header.payload.signature
         Assert.Equal("Employee", regResp.Role);
+    }
+
+    [Fact]
+    public async Task Registration_DuplicateUsernameCaseInsensitive_ReturnsUsernameTaken()
+    {
+        RegisterAndIssue("existing@test.local", "StrongPassword1!", "Existing", "PK", username: "ivan_dev");
+
+        await using var client = CreateConnection();
+        await client.StartAsync();
+
+        string email = "second@test.local";
+        var sendCodeResp = await client.InvokeAsync<SendEmailCodeResponsePayload>("SendEmailCode", new SendEmailCodePayload { Email = email });
+        Assert.Equal("Ok", sendCodeResp.Status);
+        string code = GetLatestVerificationCode(email)!;
+
+        var regResp = await client.InvokeAsync<RegisterAccountResponsePayload>("RegisterAccount", new RegisterAccountPayload
+        {
+            Email = email,
+            Password = "StrongPassword1!",
+            Username = "@IVAN_DEV",
+            DisplayName = "Ivan Clone",
+            PublicKey = "-----BEGIN PUBLIC KEY-----TEST-----END PUBLIC KEY-----",
+            Code = code
+        });
+
+        Assert.Equal("UsernameTaken", regResp.Status);
     }
 
     // 3. Login неверный пароль -> InvalidCredentials; верный -> Ok; Hello с токеном -> Ok; Hello невалидный токен -> отклонён
     [Fact]
     public async Task Login_And_Hello_Scenarios()
     {
-        var (userId, token) = RegisterAndIssue("auth@test.local", "CorrectPass1!", "AuthUser", "PK");
+        var (userId, username, token) = RegisterAndIssue("auth@test.local", "CorrectPass1!", "Auth User", "PK", username: "auth_user");
 
         await using var client = CreateConnection();
         await client.StartAsync();
@@ -175,6 +208,8 @@ public class ChatHubIntegrationTests : IAsyncLifetime
         var correctPassResp = await client.InvokeAsync<LoginResponsePayload>("Login", new LoginPayload { Email = "auth@test.local", Password = "CorrectPass1!" });
         Assert.Equal("Ok", correctPassResp.Status);
         Assert.Equal(userId, correctPassResp.UserId);
+        Assert.Equal(username, correctPassResp.Username);
+        Assert.Equal("Auth User", correctPassResp.DisplayName);
         Assert.False(string.IsNullOrEmpty(correctPassResp.Token));
         Assert.Equal(2, correctPassResp.Token.Count(c => '.' == c)); // JWT: header.payload.signature
 
@@ -185,6 +220,8 @@ public class ChatHubIntegrationTests : IAsyncLifetime
         var helloResp = await client2.InvokeAsync<HelloResponsePayload>("Hello", new HelloPayload { Token = token });
         Assert.Equal("Ok", helloResp.Status);
         Assert.Equal(userId, helloResp.UserId);
+        Assert.Equal(username, helloResp.Username);
+        Assert.Equal("Auth User", helloResp.DisplayName);
 
         // 3d. Hello с невалидным токеном
         await using var client3 = CreateConnection();
@@ -200,8 +237,8 @@ public class ChatHubIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task Channels_Lifecycle_Roles_And_Membership()
     {
-        var (employeeId, empToken) = RegisterAndIssue("emp@test.local", "Pass1234!", "Emp", "PK1");
-        var (otherId, otherToken) = RegisterAndIssue("other@test.local", "Pass1234!", "Other", "PK2");
+        var (employeeId, _, empToken) = RegisterAndIssue("emp@test.local", "Pass1234!", "Emp", "PK1");
+        var (otherId, otherUsername, otherToken) = RegisterAndIssue("other@test.local", "Pass1234!", "Other User", "PK2", username: "other_user");
 
         await using var empClient = CreateConnection();
         await empClient.StartAsync();
@@ -254,10 +291,10 @@ public class ChatHubIntegrationTests : IAsyncLifetime
         var otherListBefore = await otherClient.InvokeAsync<ChannelListPayload>("GetChannels");
         Assert.DoesNotContain(otherListBefore.Channels, c => c.Id == channelId);
 
-        // 4h. Добавляем пользователя в канал (создатель — Owner)
+        // 4h. Добавляем пользователя в канал по Username (с ведущим '@' и в другом регистре)
         var addMemberResp = await empClient.InvokeAsync<SimpleStatusPayload>(
             "AddChannelMember",
-            new AddChannelMemberPayload { ChannelId = channelId, UserId = otherId });
+            new AddChannelMemberPayload { ChannelId = channelId, Username = "@" + otherUsername.ToUpperInvariant() });
         Assert.Equal("Ok", addMemberResp.Status);
 
         // 4i. Теперь другой пользователь видит канал как Member
@@ -271,8 +308,8 @@ public class ChatHubIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task DirectMessages_Sending_IncomingMessage_And_AckDeliveryStatus()
     {
-        var (aliceId, aliceToken) = RegisterAndIssue("alice@test.local", "Pass1234!", "Alice", "PKA");
-        var (bobId, bobToken) = RegisterAndIssue("bob@test.local", "Pass1234!", "Bob", "PKB");
+        var (aliceId, _, aliceToken) = RegisterAndIssue("alice@test.local", "Pass1234!", "Alice", "PKA");
+        var (bobId, _, bobToken) = RegisterAndIssue("bob@test.local", "Pass1234!", "Bob", "PKB");
 
         await using var aliceClient = CreateConnection();
         await aliceClient.StartAsync();
@@ -326,8 +363,8 @@ public class ChatHubIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task ChannelMessages_BroadcastToMembers()
     {
-        var (ownerId, ownerToken) = RegisterAndIssue("ch-owner@test.local", "Pass1234!", "Owner", "PKO");
-        var (memberId, memberToken) = RegisterAndIssue("ch-member@test.local", "Pass1234!", "Member", "PKM");
+        var (ownerId, _, ownerToken) = RegisterAndIssue("ch-owner@test.local", "Pass1234!", "Owner", "PKO");
+        var (memberId, _, memberToken) = RegisterAndIssue("ch-member@test.local", "Pass1234!", "Member", "PKM");
 
         string channelId = _channels.CreateChannel("Канал рассылки", ownerId, "Group")!;
         _channels.AddChannelMemberToChannel(channelId, memberId);
@@ -370,8 +407,8 @@ public class ChatHubIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task BroadcastChannel_MemberCannotPost_AdminAppointmentUnlocks()
     {
-        var (ownerId, ownerToken) = RegisterAndIssue("bc-owner@test.local", "Pass1234!", "Owner", "PKO");
-        var (memberId, memberToken) = RegisterAndIssue("bc-member@test.local", "Pass1234!", "Member", "PKM");
+        var (ownerId, _, ownerToken) = RegisterAndIssue("bc-owner@test.local", "Pass1234!", "Owner", "PKO");
+        var (memberId, _, memberToken) = RegisterAndIssue("bc-member@test.local", "Pass1234!", "Member", "PKM");
 
         string channelId = _channels.CreateChannel("Канал трансляции", ownerId, "Channel")!;
         _channels.AddChannelMemberToChannel(channelId, memberId);
@@ -444,7 +481,7 @@ public class ChatHubIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task Logout_RevokesSession_And_BannedUserCannotLogin()
     {
-        var (userId, token) = RegisterAndIssue("ban@test.local", "Pass1234!", "BanUser", "PK");
+        var (userId, _, token) = RegisterAndIssue("ban@test.local", "Pass1234!", "BanUser", "PK");
 
         await using var client = CreateConnection();
         await client.StartAsync();
@@ -478,11 +515,11 @@ public class ChatHubIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task ChannelAuthorization_NegativeScenarios()
     {
-        var (ownerId, ownerToken) = RegisterAndIssue("neg-owner@test.local", "Pass1234!", "Owner", "PK1");
-        var (adminId, adminToken) = RegisterAndIssue("neg-admin@test.local", "Pass1234!", "Admin2", "PK2");
-        var (admin2Id, _) = RegisterAndIssue("neg-admin2@test.local", "Pass1234!", "Admin3", "PK3");
-        var (plainId, plainToken) = RegisterAndIssue("neg-plain@test.local", "Pass1234!", "Plain", "PK4");
-        var (outsiderId, outsiderToken) = RegisterAndIssue("neg-outsider@test.local", "Pass1234!", "Outsider", "PK5");
+        var (ownerId, _, ownerToken) = RegisterAndIssue("neg-owner@test.local", "Pass1234!", "Owner", "PK1");
+        var (adminId, _, adminToken) = RegisterAndIssue("neg-admin@test.local", "Pass1234!", "Admin2", "PK2");
+        var (admin2Id, _, _) = RegisterAndIssue("neg-admin2@test.local", "Pass1234!", "Admin3", "PK3");
+        var (plainId, plainUsername, plainToken) = RegisterAndIssue("neg-plain@test.local", "Pass1234!", "Plain", "PK4");
+        var (outsiderId, _, outsiderToken) = RegisterAndIssue("neg-outsider@test.local", "Pass1234!", "Outsider", "PK5");
 
         string channelId = _channels.CreateChannel("Негативный канал", ownerId, "Group")!;
         _channels.AddChannelMemberToChannel(channelId, adminId);
@@ -512,7 +549,7 @@ public class ChatHubIntegrationTests : IAsyncLifetime
 
         // 8a. Не-участник не может добавить участника в канал
         var outsiderAdd = await outsiderClient.InvokeAsync<SimpleStatusPayload>(
-            "AddChannelMember", new AddChannelMemberPayload { ChannelId = channelId, UserId = plainId });
+            "AddChannelMember", new AddChannelMemberPayload { ChannelId = channelId, Username = plainUsername });
         Assert.Equal("NotFound", outsiderAdd.Status);
 
         // 8b. Админ канала не может назначить ещё одного админа (эскалация полномочий)
@@ -558,10 +595,10 @@ public class ChatHubIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task ServerAdmin_ManagesChannelMembership_WithoutMembership()
     {
-        var (adminId, adminToken) = RegisterAndIssue("srv-admin@test.local", "Pass1234!", "SrvAdmin", "PKA");
+        var (adminId, _, adminToken) = RegisterAndIssue("srv-admin@test.local", "Pass1234!", "SrvAdmin", "PKA");
         _users.SetUserRole(adminId, "Admin"); // IsAdmin() перечитывает роль из БД, а не из JWT
-        var (ownerId, _) = RegisterAndIssue("srv-owner@test.local", "Pass1234!", "Owner", "PKO");
-        var (memberId, _) = RegisterAndIssue("srv-member@test.local", "Pass1234!", "Member", "PKM");
+        var (ownerId, _, _) = RegisterAndIssue("srv-owner@test.local", "Pass1234!", "Owner", "PKO");
+        var (memberId, memberUsername, _) = RegisterAndIssue("srv-member@test.local", "Pass1234!", "Member", "PKM");
 
         string channelId = _channels.CreateChannel("Канал для починки", ownerId, "Group")!;
 
@@ -575,9 +612,9 @@ public class ChatHubIntegrationTests : IAsyncLifetime
         Assert.NotNull(members);
         Assert.Contains(members.Members, m => m.UserId == ownerId && m.Role == "Owner");
 
-        // добавляет участника без членства
+        // добавляет участника без членства по Username
         var addResp = await adminClient.InvokeAsync<SimpleStatusPayload>(
-            "AddChannelMember", new AddChannelMemberPayload { ChannelId = channelId, UserId = memberId });
+            "AddChannelMember", new AddChannelMemberPayload { ChannelId = channelId, Username = memberUsername });
         Assert.Equal("Ok", addResp.Status);
 
         // ...и удаляет его же
@@ -595,7 +632,7 @@ public class ChatHubIntegrationTests : IAsyncLifetime
     [Fact]
     public async Task CreateChannel_RateLimited()
     {
-        var (userId, token) = RegisterAndIssue("rate-create@test.local", "Pass1234!", "Creator", "PK");
+        var (userId, _, token) = RegisterAndIssue("rate-create@test.local", "Pass1234!", "Creator", "PK");
 
         await using var client = CreateConnection();
         await client.StartAsync();
@@ -612,5 +649,101 @@ public class ChatHubIntegrationTests : IAsyncLifetime
         var limited = await client.InvokeAsync<CreateChannelResponsePayload>(
             "CreateChannel", new CreateChannelPayload { Name = "Канал сверх лимита" });
         Assert.Equal("RateLimit", limited.Status);
+    }
+
+    // 11. Добавление контакта по @Username (регистронезависимо), смена DisplayName, выход и удаление чата/канала
+    [Fact]
+    public async Task AddContact_ByUsername_And_ExitDeleteChannelAndContact()
+    {
+        var (aliceId, _, aliceToken) = RegisterAndIssue("c-alice@test.local", "Pass1234!", "Алиса", "PKA", username: "alice_dev");
+        var (bobId, _, bobToken) = RegisterAndIssue("c-bob@test.local", "Pass1234!", "Боб", "PKB", username: "bob_qa");
+
+        await using var aliceClient = CreateConnection();
+        await aliceClient.StartAsync();
+        await aliceClient.InvokeAsync<HelloResponsePayload>("Hello", new HelloPayload { Token = aliceToken });
+
+        await using var bobClient = CreateConnection();
+        await bobClient.StartAsync();
+        await bobClient.InvokeAsync<HelloResponsePayload>("Hello", new HelloPayload { Token = bobToken });
+
+        // Добавление по @Username в верхнем регистре
+        var addResp = await aliceClient.InvokeAsync<AddContactResponsePayload>(
+            "AddContact", new AddContactPayload { Username = "  @BOB_QA " });
+        Assert.Equal("Ok", addResp.Status);
+        Assert.Equal(bobId, addResp.ContactId);
+        Assert.Equal("bob_qa", addResp.Username);
+        Assert.Equal("Боб", addResp.DisplayName);
+        Assert.Equal("PKB", addResp.PublicKey);
+
+        // Обновление DisplayName в профиле
+        await bobClient.SendAsync("UpdateProfile", new UpdateProfilePayload { DisplayName = "Борис QA" });
+        var contacts = await aliceClient.InvokeAsync<ContactListPayload>("GetContacts");
+        Assert.Contains(contacts.Contacts, c => c.Id == bobId && c.Username == "bob_qa" && c.DisplayName == "Борис QA");
+
+        // Выход из контакта без удаления или с удалением
+        var removeResp = await aliceClient.InvokeAsync<SimpleStatusPayload>(
+            "RemoveContact", new RemoveContactPayload { ContactId = bobId, DeleteHistory = true });
+        Assert.Equal("Ok", removeResp.Status);
+        var contactsAfter = await aliceClient.InvokeAsync<ContactListPayload>("GetContacts");
+        Assert.DoesNotContain(contactsAfter.Contacts, c => c.Id == bobId);
+
+        // Канал: участник может выйти (ExitChannel), владелец — удалить (DeleteChannel)
+        var createResp = await aliceClient.InvokeAsync<CreateChannelResponsePayload>(
+            "CreateChannel", new CreateChannelPayload { Name = "Удаляемый канал", Type = "Group" });
+        Assert.Equal("Ok", createResp.Status);
+        string chId = createResp.ChannelId;
+
+        var addMemberResp = await aliceClient.InvokeAsync<SimpleStatusPayload>(
+            "AddChannelMember", new AddChannelMemberPayload { ChannelId = chId, Username = "bob_qa" });
+        Assert.Equal("Ok", addMemberResp.Status);
+
+        // Владелец не может выйти без удаления
+        var ownerExitResp = await aliceClient.InvokeAsync<SimpleStatusPayload>(
+            "ExitChannel", new JoinChannelPayload { ChannelId = chId });
+        Assert.Equal("CannotRemoveOwner", ownerExitResp.Status);
+
+        // Участник может выйти
+        var bobExitResp = await bobClient.InvokeAsync<SimpleStatusPayload>(
+            "ExitChannel", new JoinChannelPayload { ChannelId = chId });
+        Assert.Equal("Ok", bobExitResp.Status);
+
+        // Владелец удаляет канал
+        var deleteResp = await aliceClient.InvokeAsync<SimpleStatusPayload>(
+            "DeleteChannel", new JoinChannelPayload { ChannelId = chId });
+        Assert.Equal("Ok", deleteResp.Status);
+        Assert.False(_channels.ChannelExists(chId));
+    }
+
+    // 12. Смена пароля на тот же → SamePassword (сессия остаётся валидной); очистка истории сохраняет контакт
+    [Fact]
+    public async Task ChangePassword_SamePassword_Rejected_And_ClearDirectHistory_KeepsContact()
+    {
+        var (aliceId, _, aliceToken) = RegisterAndIssue("cp-alice@test.local", "Pass1234!", "Alice", "PKA", username: "cp_alice");
+        var (bobId, _, _) = RegisterAndIssue("cp-bob@test.local", "Pass1234!", "Bob", "PKB", username: "cp_bob");
+
+        await using var client = CreateConnection();
+        await client.StartAsync();
+        await client.InvokeAsync<HelloResponsePayload>("Hello", new HelloPayload { Token = aliceToken });
+
+        // Попытка сменить пароль на тот же
+        var sameResp = await client.InvokeAsync<SimpleStatusPayload>(
+            "ChangePassword", new ChangePasswordPayload { CurrentPassword = "Pass1234!", NewPassword = "Pass1234!" });
+        Assert.Equal("SamePassword", sameResp.Status);
+        Assert.NotNull(_sessions.Validate(aliceToken));
+
+        // Очистка истории без удаления контакта
+        _users.AddContact(aliceId, bobId);
+        var messages = new MessageRepository(_factory);
+        messages.SaveMessage("clr-1", aliceId, bobId, "ek", "n", "ct", "tag", "Text", null, 0, null);
+
+        var clrResp = await client.InvokeAsync<SimpleStatusPayload>(
+            "ClearDirectHistory", new ClearDirectHistoryPayload { ContactId = bobId });
+        Assert.Equal("Ok", clrResp.Status);
+
+        var contacts = await client.InvokeAsync<ContactListPayload>("GetContacts");
+        Assert.Contains(contacts.Contacts, c => c.Id == bobId);
+        var histResp = await client.InvokeAsync<HistoryResponsePayload>(
+            "GetHistory", new GetHistoryRequestPayload { ContactId = bobId, Limit = 50 });
+        Assert.Empty(histResp.Messages);
     }
 }

@@ -1,12 +1,14 @@
+using MailKit;
+using MailKit.Net.Smtp;
+using MailKit.Security;
+using Microsoft.Extensions.Options;
+using MimeKit;
+using SecureChat.Security;
+using SecureChat.Server.Auth;
+using Serilog;
 using System;
-using System.Net;
-using System.Net.Mail;
 using System.Security.Cryptography;
 using System.Threading.Tasks;
-using Microsoft.Extensions.Options;
-using SecureChat.Server.Auth;
-using SecureChat.Security;
-using Serilog;
 using ILogger = Serilog.ILogger;
 
 namespace SecureChat.Server;
@@ -28,7 +30,7 @@ public class EmailService : IEmailService
 
     public async Task<bool> SendVerificationCodeAsync(string toEmail, string code)
     {
-        // ВАЖНО: код — это 2FA-credential. Логируем ТОЛЬКО в dev-режиме.
+        // Dev-режим оставляем без изменений
         if (!_options.UseRealSmtp || string.IsNullOrWhiteSpace(_options.SenderEmail) || string.IsNullOrWhiteSpace(_options.SenderPassword))
         {
             Log.Warning("[DEV MODE] Verification code for {MaskedEmail}: {Code}. SMTP disabled.",
@@ -38,30 +40,32 @@ public class EmailService : IEmailService
 
         try
         {
-            using var client = new SmtpClient(_options.Host, _options.Port)
+            var message = new MimeMessage();
+            message.From.Add(new MailboxAddress("SecureChat Enterprise", _options.SenderEmail));
+            message.To.Add(new MailboxAddress("", toEmail));
+            message.Subject = "Код подтверждения SecureChat";
+            message.Body = new TextPart("plain")
             {
-                Credentials = new NetworkCredential(_options.SenderEmail, _options.SenderPassword),
-                EnableSsl = true,
-                Timeout = 10000
+                Text = $"Здравствуйте!\n\nВаш проверочный код для SecureChat: {code}\nКод действителен 10 минут."
             };
 
-            var mail = new MailMessage
-            {
-                From = new MailAddress(_options.SenderEmail, "SecureChat Enterprise"),
-                Subject = "Код подтверждения SecureChat",
-                Body = $"Здравствуйте!\n\nВаш проверочный код для SecureChat: {code}\nКод действителен 10 минут.",
-                IsBodyHtml = false
-            };
-            mail.To.Add(toEmail);
+            using var client = new SmtpClient();
+            // Порт 587 + StartTls (не 465 и не SslOnConnect)
+            await client.ConnectAsync(_options.Host ?? "smtp.gmail.com", _options.Port, SecureSocketOptions.StartTls);
+            await client.AuthenticateAsync(_options.SenderEmail, _options.SenderPassword);
 
-            await client.SendMailAsync(mail);
+            // ИСПРАВЛЕНО: передаем сам объект message, без несуществующего SendRequest
+            await client.SendAsync(message);
+
+            await client.DisconnectAsync(true);
+
             Log.Information("Verification email sent to {MaskedEmail}", PiiMasker.Email(toEmail));
             return true;
         }
         catch (Exception ex)
         {
-            // НЕ логируем код в тексте ошибки — ex.Message может содержать тело письма
-            Log.Error(ex, "Failed to send verification email to {MaskedEmail}", PiiMasker.Email(toEmail));
+            Log.Error(ex, "Failed to send verification email to {MaskedEmail}. Inner: {Inner}",
+                PiiMasker.Email(toEmail), ex.InnerException?.Message);
             return false;
         }
     }

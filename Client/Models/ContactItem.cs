@@ -5,16 +5,35 @@ namespace SecureChat.Client.Models;
 // Элемент списка контактов с уведомлением UI об изменениях (INotifyPropertyChanged)
 public class ContactItem : INotifyPropertyChanged
 {
-    private string _name = "";                       // Имя, заданное пользователем в профиле (UserName)
+    private string _name = "";                       // Отображаемое имя из профиля (DisplayName)
+    private string _username = "";                   // Уникальный хэндл (Username)
     private bool _isOnline;                          // Статус присутствия
     private string _statusText = "не в сети";        // Текст статуса для UI
 
     public int Id { get; set; }
 
-    // Отображаемое имя из профиля; если оно пустое — fallback на "User {Id}", чтобы UI не ломался
+    /// <summary>Уникальный хэндл пользователя (без символа '@').</summary>
+    public string Username
+    {
+        get => _username;
+        set
+        {
+            _username = value ?? "";
+            OnPropertyChanged(nameof(Username));
+            OnPropertyChanged(nameof(UsernameTag));
+            OnPropertyChanged(nameof(Name));
+        }
+    }
+
+    /// <summary>Хэндл с '@' для отображения в UI и подсказках (или ID, если хэндл не задан).</summary>
+    public string UsernameTag => string.IsNullOrWhiteSpace(_username) ? $"ID: {Id}" : $"@{_username}";
+
+    // Отображаемое имя из профиля; если оно пустое — fallback на @username или "User {Id}", чтобы UI не ломался
     public string Name
     {
-        get => string.IsNullOrWhiteSpace(_name) ? $"User {Id}" : _name;
+        get => !string.IsNullOrWhiteSpace(_name)
+            ? _name
+            : (!string.IsNullOrWhiteSpace(_username) ? $"@{_username}" : $"User {Id}");
         set
         {
             _name = value;

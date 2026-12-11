@@ -7,6 +7,9 @@ namespace SecureChat.Client.Services;
 /// </summary>
 public interface IConfigService
 {
+    /// <summary>Адрес сервера: override из config.json → "Server:Url" из appsettings.json → dev-константа.</summary>
+    string ServerUrl { get; }
+
     /// <summary>Читает сохранённые ключи и предзаполнение формы входа; null — файла нет.</summary>
     SavedCredentials? ReadSavedCredentials();
 

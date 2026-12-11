@@ -27,12 +27,22 @@ public interface INetworkService
     event Action<ChannelMemberAddedPayload>? OnChannelMemberAdded;
     event Action<ChannelMemberRemovedPayload>? OnChannelMemberRemoved;
     event Action<ChannelMemberRoleChangedPayload>? OnChannelMemberRoleChanged;
+    event Action<ChannelDeletedPayload>? OnChannelDeleted;
     event Action<IncomingChannelMessagePayload>? OnIncomingChannelMessage;
     event Action<MessageEditedPayload>? OnMessageEdited;
     event Action<MessageDeletedPayload>? OnMessageDeleted;
 
     // ---------- Подключение ----------
-    Task ConnectAsync(string serverUrl);
+    /// <summary>
+    /// Подключение к серверу; при неудаче — автоматический fallback на <paramref name="fallbackUrl"/>
+    /// (если задан и отличается от основного адреса). Провал основного адреса при работающем fallback
+    /// наружу не сообщается — только Warning в лог.
+    /// </summary>
+    Task ConnectAsync(string serverUrl, string? fallbackUrl = null);
+
+    /// <summary>Адрес сервера, к которому реально выполнено последнее подключение (после fallback).</summary>
+    string ActiveServerUrl { get; }
+
     void Disconnect();
     Task DisconnectAsync(bool logout = false);
 
@@ -51,6 +61,8 @@ public interface INetworkService
     Task<PublicKeyResponsePayload?> GetPublicKeyAsync(GetPublicKeyPayload payload);
     Task<UserInfoResponsePayload?> GetUserInfoAsync(GetUserInfoPayload payload);
     Task<AddContactResponsePayload?> AddContactAsync(AddContactPayload payload);
+    Task<SimpleStatusPayload?> RemoveContactAsync(RemoveContactPayload payload);
+    Task<SimpleStatusPayload?> ClearDirectHistoryAsync(ClearDirectHistoryPayload payload);
     Task UpdateProfileAsync(UpdateProfilePayload payload);
 
     // ---------- Администрирование и профиль ----------
@@ -70,6 +82,8 @@ public interface INetworkService
     Task<ChannelMembersPayload?> GetChannelMembersAsync(JoinChannelPayload payload);
     Task<SimpleStatusPayload?> JoinChannelAsync(JoinChannelPayload payload);
     Task<SimpleStatusPayload?> LeaveChannelAsync(JoinChannelPayload payload);
+    Task<SimpleStatusPayload?> ExitChannelAsync(JoinChannelPayload payload);
+    Task<SimpleStatusPayload?> DeleteChannelAsync(JoinChannelPayload payload);
     Task<SimpleStatusPayload?> AddChannelMemberAsync(AddChannelMemberPayload payload);
     Task<SimpleStatusPayload?> RemoveChannelMemberAsync(RemoveChannelMemberPayload payload);
     Task<SimpleStatusPayload?> SetChannelMemberRoleAsync(SetChannelMemberRolePayload payload);

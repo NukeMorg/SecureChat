@@ -15,6 +15,8 @@ public interface IWindowFactory
     AuditLogWindow CreateAuditLog();
     ProfileWindow CreateProfile(UserProfileDto profile);
     ChannelCreationWindow CreateChannelCreation(IEnumerable<ContactItem> contacts);
+    ChannelMembersWindow CreateChannelMembers(ChannelItem channel, int selfUserId, bool isServerAdmin,
+        IEnumerable<ContactItem> contacts, System.Action? onMembershipChanged = null);
     PasswordDialog CreatePasswordDialog();
     HelpWindow CreateHelp();
     LoginWindow CreateLogin();

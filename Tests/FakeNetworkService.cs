@@ -47,6 +47,7 @@ public sealed class FakeNetworkService : INetworkService
     public event Action<ChannelMemberAddedPayload>? OnChannelMemberAdded;
     public event Action<ChannelMemberRemovedPayload>? OnChannelMemberRemoved;
     public event Action<ChannelMemberRoleChangedPayload>? OnChannelMemberRoleChanged;
+    public event Action<ChannelDeletedPayload>? OnChannelDeleted;
     public event Action<IncomingChannelMessagePayload>? OnIncomingChannelMessage;
     public event Action<MessageEditedPayload>? OnMessageEdited;
     public event Action<MessageDeletedPayload>? OnMessageDeleted;
@@ -75,6 +76,7 @@ public sealed class FakeNetworkService : INetworkService
     public void SimulateChannelMemberAdded(ChannelMemberAddedPayload payload) => OnChannelMemberAdded?.Invoke(payload);
     public void SimulateChannelMemberRemoved(ChannelMemberRemovedPayload payload) => OnChannelMemberRemoved?.Invoke(payload);
     public void SimulateChannelMemberRoleChanged(ChannelMemberRoleChangedPayload payload) => OnChannelMemberRoleChanged?.Invoke(payload);
+    public void SimulateChannelDeleted(ChannelDeletedPayload payload) => OnChannelDeleted?.Invoke(payload);
     public void SimulateMessageEdited(MessageEditedPayload payload) => OnMessageEdited?.Invoke(payload);
     public void SimulateMessageDeleted(MessageDeletedPayload payload) => OnMessageDeleted?.Invoke(payload);
 
@@ -82,7 +84,13 @@ public sealed class FakeNetworkService : INetworkService
 
     public bool IsConnected => SimulatedConnected;
 
-    public Task ConnectAsync(string serverUrl) => Task.CompletedTask;
+    public string ActiveServerUrl { get; private set; } = "";
+
+    public Task ConnectAsync(string serverUrl, string? fallbackUrl = null)
+    {
+        ActiveServerUrl = serverUrl;
+        return Task.CompletedTask;
+    }
     public void Disconnect() { }
     public Task DisconnectAsync(bool logout = false) => Task.CompletedTask;
 
@@ -124,6 +132,10 @@ public sealed class FakeNetworkService : INetworkService
         Task.FromResult<UserInfoResponsePayload?>(null);
     public Task<AddContactResponsePayload?> AddContactAsync(AddContactPayload payload) =>
         Task.FromResult<AddContactResponsePayload?>(null);
+    public Task<SimpleStatusPayload?> RemoveContactAsync(RemoveContactPayload payload) =>
+        Task.FromResult<SimpleStatusPayload?>(new SimpleStatusPayload { Status = "Ok" });
+    public Task<SimpleStatusPayload?> ClearDirectHistoryAsync(ClearDirectHistoryPayload payload) =>
+        Task.FromResult<SimpleStatusPayload?>(new SimpleStatusPayload { Status = "Ok" });
     public Task UpdateProfileAsync(UpdateProfilePayload payload) => Task.CompletedTask;
 
     // ---------- Администрирование и профиль ----------
@@ -149,6 +161,10 @@ public sealed class FakeNetworkService : INetworkService
 
     public Task<SimpleStatusPayload?> JoinChannelAsync(JoinChannelPayload payload) => Task.FromResult<SimpleStatusPayload?>(null);
     public Task<SimpleStatusPayload?> LeaveChannelAsync(JoinChannelPayload payload) => Task.FromResult<SimpleStatusPayload?>(null);
+    public Task<SimpleStatusPayload?> ExitChannelAsync(JoinChannelPayload payload) =>
+        Task.FromResult<SimpleStatusPayload?>(new SimpleStatusPayload { Status = "Ok" });
+    public Task<SimpleStatusPayload?> DeleteChannelAsync(JoinChannelPayload payload) =>
+        Task.FromResult<SimpleStatusPayload?>(new SimpleStatusPayload { Status = "Ok" });
     public Task<SimpleStatusPayload?> AddChannelMemberAsync(AddChannelMemberPayload payload) => Task.FromResult<SimpleStatusPayload?>(null);
     public Task<SimpleStatusPayload?> RemoveChannelMemberAsync(RemoveChannelMemberPayload payload) => Task.FromResult<SimpleStatusPayload?>(null);
     public Task<SimpleStatusPayload?> SetChannelMemberRoleAsync(SetChannelMemberRolePayload payload) => Task.FromResult<SimpleStatusPayload?>(null);

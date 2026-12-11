@@ -13,8 +13,9 @@ services:
     volumes:
       - ./data:/data
     ports:
-      - "9000:9000" # если меняете SERVER_BASE_URL на другой порт — поправьте и это отображение.
-                    # Для доступа только с той же машины: "127.0.0.1:9000:9000".
+      # Хост-адрес биндинга задаётся CHAT_BIND в .env (default "9000" — наружу на всех интерфейсах).
+      # За reverse-proxy на той же машине ставьте CHAT_BIND=127.0.0.1:9000, чтобы 9000 не был доступен из сети.
+      - "${CHAT_BIND:-9000}:9000" # если меняете SERVER_BASE_URL на другой порт — поправьте и это отображение.
     environment:
       # Задание 1.3: конфигурация через переменные окружения
       - "Server__BaseUrl=${SERVER_BASE_URL:-http://*:9000}"           # порт/адрес биндинга
@@ -26,5 +27,30 @@ services:
     restart: unless-stopped
 
     # Транспорт без TLS-прокси: E2E-контент защищён шифрованием на клиенте,
-    # но метаданные и токен сессии в локальной сети идут в открытом виде.
-    # Для доступа из интернета ставьте reverse-proxy с TLS (nginx/Caddy/traefik).
+    # но метаданные и токен сессии идут в открытом виде.
+    # Для доступа из интернета по доменному имени включайте caddy-сервис (профиль tls) ниже.
+
+  # TLS-терминация (Let's Encrypt, сертификаты выпускаются автоматически).
+  # Запуск: docker compose --profile tls up -d  (в .env должны быть DOMAIN и ACME_EMAIL).
+  # Требуется доменное имя: Let's Encrypt не выпускает сертификаты на голый IP.
+  caddy:
+    image: caddy:2-alpine
+    container_name: securechat-caddy
+    profiles: ["tls"]
+    restart: unless-stopped
+    ports:
+      - "80:80"   # HTTP-01 challenge ACME + редирект на HTTPS
+      - "443:443"
+    environment:
+      - "DOMAIN=${DOMAIN}"
+      - "ACME_EMAIL=${ACME_EMAIL}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - server
+
+volumes:
+  caddy_data:
+  caddy_config:

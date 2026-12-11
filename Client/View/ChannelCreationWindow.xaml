@@ -61,7 +61,7 @@
             <ListBox.ItemTemplate>
                 <DataTemplate>
                     <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
-                              Content="{Binding Name}"
+                              Content="{Binding DisplayLabel}"
                               Foreground="{DynamicResource ForegroundColor}"
                               Margin="2"/>
                 </DataTemplate>

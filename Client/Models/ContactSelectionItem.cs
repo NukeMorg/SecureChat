@@ -6,9 +6,12 @@ public class ContactSelectionItem : INotifyPropertyChanged
 {
     private bool _isSelected;
     public int Id { get; set; }
+    public string Username { get; set; } = "";
     public string Name { get; set; } = "";
     public string RawName { get; set; } = "";
     public bool IsOnline { get; set; }
+
+    public string DisplayLabel => string.IsNullOrWhiteSpace(Username) ? Name : $"{Name} (@{Username})";
 
     public bool IsSelected
     {

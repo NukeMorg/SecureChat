@@ -52,6 +52,9 @@ public interface IMessageRepository
     /// <summary>Страница истории канала: до limit сообщений старее курсора, по убыванию времени.</summary>
     (List<ChannelMessageDto> messages, bool hasMore) GetChannelHistoryPage(
         string channelId, string? beforeTimestamp, int limit);
+
+    /// <summary>Удаление истории личной переписки между двумя пользователями.</summary>
+    void DeleteDirectConversation(int user1, int user2);
 }
 
 public sealed class MessageRepository : IMessageRepository
@@ -102,10 +105,14 @@ public sealed class MessageRepository : IMessageRepository
 
     public void UpdateMessageStatus(string messageId, string status, int receiverId)
     {
-        // статус меняет только получатель: чужой Ack не пометит сообщение Delivered/Read
+        // статус меняет только получатель: чужой Ack не пометит сообщение Delivered/Read;
+        // Read не откатывается обратно в Delivered при гонке Ack'ов
         using var conn = _factory.OpenConnection();
         var cmd = conn.CreateCommand();
-        cmd.CommandText = "UPDATE Messages SET Status = @status WHERE MessageId = @msgId AND ReceiverId = @receiver";
+        cmd.CommandText = @"
+            UPDATE Messages SET Status = @status
+            WHERE MessageId = @msgId AND ReceiverId = @receiver
+              AND (@status != 'Delivered' OR COALESCE(Status, '') != 'Read')";
         cmd.Parameters.AddWithValue("@status", status);
         cmd.Parameters.AddWithValue("@msgId", messageId);
         cmd.Parameters.AddWithValue("@receiver", receiverId);
@@ -219,6 +226,20 @@ public sealed class MessageRepository : IMessageRepository
         return (list, hasMore);
     }
 
+    public void DeleteDirectConversation(int user1, int user2)
+    {
+        using var conn = _factory.OpenConnection();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = @"
+            DELETE FROM Messages
+            WHERE ChannelId IS NULL
+              AND ((SenderId = @u1 AND ReceiverId = @u2) OR (SenderId = @u2 AND ReceiverId = @u1))";
+        cmd.Parameters.AddWithValue("@u1", user1);
+        cmd.Parameters.AddWithValue("@u2", user2);
+        int rows = cmd.ExecuteNonQuery();
+        Log.Debug("DeleteDirectConversation user1={U1} user2={U2} deleted={Count}", user1, user2, rows);
+    }
+
     private static bool HasOlderDirectMessages(SqliteConnection conn, int user1, int user2, string oldestTimestamp)
     {
         var cmd = conn.CreateCommand();
@@ -308,7 +329,7 @@ public sealed class MessageRepository : IMessageRepository
         var cmd = conn.CreateCommand();
         cmd.CommandText = @"
             SELECT MessageId, SenderId, ChainIteration, Nonce, Ciphertext, Tag,
-                   ContentType, FileName, FileSize, Timestamp, DeletedAt
+                   ContentType, FileName, FileSize, Timestamp, DeletedAt, ReplyToMessageId
             FROM Messages
             WHERE ChannelId = @c AND (@before IS NULL OR Timestamp < @before)
             ORDER BY Timestamp DESC
@@ -332,7 +353,8 @@ public sealed class MessageRepository : IMessageRepository
                 FileName = reader.IsDBNull(7) ? null : reader.GetString(7),
                 FileSize = reader.GetInt64(8),
                 Timestamp = reader.GetString(9),
-                IsDeleted = !reader.IsDBNull(10)
+                IsDeleted = !reader.IsDBNull(10),
+                ReplyToMessageId = reader.IsDBNull(11) ? null : reader.GetString(11)
             });
         }
         bool hasMore = list.Count > 0 && HasOlderChannelMessages(conn, channelId, list[^1].Timestamp);
