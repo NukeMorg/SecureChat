@@ -60,12 +60,20 @@ public partial class PrintOptionsWindow : Window
 
     private void WatermarkCheck_Changed(object sender, RoutedEventArgs e) => UpdateWatermarkPanelState();
 
+    /// <summary>Кнопка «...»: показать/скрыть панель параметров вотермарки (компактный режим по умолчанию).</summary>
+    private void WatermarkOptions_Click(object sender, RoutedEventArgs e)
+    {
+        bool show = WatermarkSettingsPanel.Visibility != Visibility.Visible;
+        WatermarkSettingsPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void UpdateWatermarkPanelState()
     {
         if (WatermarkSettingsPanel == null) return;
         bool enabled = WatermarkCheck.IsChecked == true;
         WatermarkSettingsPanel.IsEnabled = enabled;
         WatermarkSettingsPanel.Opacity = enabled ? 1.0 : 0.45;
+        WatermarkOptionsButton.IsEnabled = enabled;
     }
 
     private void Slider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => UpdateLabels();

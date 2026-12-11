@@ -9,12 +9,24 @@
         <TextBlock Text="Печать текущего чата" FontSize="15" FontWeight="Bold"/>
         <CheckBox x:Name="IncludeFilesCheck" Content="Включить вложения (имена файлов)" Margin="0,12,0,0"
                   Foreground="{DynamicResource ForegroundColor}"/>
-        <CheckBox x:Name="WatermarkCheck" Content="Водяной знак" IsChecked="True" Margin="0,8,0,0"
-                  Foreground="{DynamicResource ForegroundColor}"
-                  Checked="WatermarkCheck_Changed" Unchecked="WatermarkCheck_Changed"/>
+        <!-- Компактная строка вотермарка: чекбокс + кнопка «...» с параметрами -->
+        <Grid Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <CheckBox x:Name="WatermarkCheck" Content="Конфиденциально" IsChecked="True" VerticalAlignment="Center"
+                      Foreground="{DynamicResource ForegroundColor}"
+                      Checked="WatermarkCheck_Changed" Unchecked="WatermarkCheck_Changed"/>
+            <Button x:Name="WatermarkOptionsButton" Grid.Column="1" Content="..." Width="32" Height="24"
+                    Margin="8,0,0,0" Click="WatermarkOptions_Click"
+                    ToolTip="Параметры водяного знака (текст, цвет, размер, прозрачность, угол)"
+                    Background="{DynamicResource InputAreaBackground}" Foreground="{DynamicResource ForegroundColor}"/>
+        </Grid>
 
-        <!-- Настройки кастомного водяного знака -->
+        <!-- Настройки кастомного водяного знака: скрыты до нажатия «...» -->
         <Border x:Name="WatermarkSettingsPanel" Margin="0,8,0,0" Padding="10" CornerRadius="8"
+                Visibility="Collapsed"
                 Background="{DynamicResource InputAreaBackground}"
                 BorderBrush="{DynamicResource StatusForeground}" BorderThickness="1">
             <StackPanel>
