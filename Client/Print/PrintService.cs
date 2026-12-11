@@ -1,29 +1,181 @@
+using System;
+using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
+using System.Printing;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Documents;
 using System.Windows.Media;
+using System.Windows.Xps;
+using Serilog;
+using SecureChat.Client.Services;
+using SecureChat.Core;
 using FlowDirection = System.Windows.FlowDirection;
 using FontFamily = System.Windows.Media.FontFamily;
 using Brush = System.Windows.Media.Brush;
 using Brushes = System.Windows.Media.Brushes;
 using Color = System.Windows.Media.Color;
 using Point = System.Windows.Point;
-using SecureChat.Core;
+using Size = System.Windows.Size;
+using MessageBox = System.Windows.MessageBox;
+using MessageBoxButton = System.Windows.MessageBoxButton;
+using MessageBoxImage = System.Windows.MessageBoxImage;
 
 namespace SecureChat.Client.Print;
 
 /// <summary>
-/// Печать чата (только клиент): FlowDocument + PrintDialog.
+/// Печать чата (только клиент): весь поток «настройки → предпросмотр (с «Назад») → печать/XPS»
+/// в <see cref="RunChatPrintFlow"/>; сам документ — FlowDocument + PrintDialog.
 /// Шапка (чат, дата, участник), тело (сообщения), номера страниц через обёртку пагинатора.
 /// </summary>
 public class PrintService
 {
+    private static readonly ILogger Log = Serilog.Log.ForContext<PrintService>();
+
     private readonly string _userName;
 
     public PrintService(string userName)
     {
         _userName = userName;
     }
+
+    // ---------- Поток печати: цикл «настройки → предпросмотр» ----------
+
+    /// <summary>
+    /// Полный поток печати чата. Настройки и предпросмотр показываются в цикле:
+    /// кнопка «Назад» в предпросмотре повторно открывает PrintOptionsWindow
+    /// с сохранением всех ранее выбранных параметров и вотермарки.
+    /// </summary>
+    public void RunChatPrintFlow(Window owner, string chatTitle,
+        IReadOnlyList<ChatExportRow> textRows, IReadOnlyList<ChatExportRow>? fileRows)
+    {
+        var options = new PrintOptionsWindow { Owner = owner };
+        bool consoleReportShown = false;
+
+        while (true)
+        {
+            if (options.ShowDialog() != true) return;
+
+            var rows = PrintOptionsWindow.CollectRows(textRows, fileRows, options.IncludeFiles);
+            if (rows.Count == 0)
+            {
+                MessageBox.Show("В чате нет сообщений для печати.", "Печать",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            // Автоматический вывод отчёта и статистики в консоль — один раз за сессию печати
+            if (!consoleReportShown)
+            {
+                consoleReportShown = true;
+                try
+                {
+                    var stats = ChatAggregator.Aggregate(rows);
+                    ConsoleOutput.Show(TextStatsRenderer.BuildReport(stats));
+                    Log.Information("Chat printed report to console rows={Count}", rows.Count);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warning(ex, "Auto console output on print failed");
+                }
+            }
+
+            var doc = BuildDocument(chatTitle, rows, options.BuildWatermarkOptions());
+
+            if (options.SaveXps)
+            {
+                SaveXps(chatTitle, rows, doc, options.IncludeFiles, options.UseWatermark);
+                return;
+            }
+            if (!options.StartPreview)
+            {
+                Print(chatTitle, rows, doc, options.IncludeFiles, options.UseWatermark);
+                return;
+            }
+
+            Log.Information("Chat print preview opened {Chat} rows={Rows}", chatTitle, rows.Count);
+            Log.ForContext("Audit", true).Information(
+                "AUDIT {Action} user={User} chat={Chat} rows={Rows} includeFiles={IncludeFiles} watermark={Watermark} success=true",
+                "PrintPreview", _userName, chatTitle, rows.Count, options.IncludeFiles, options.UseWatermark);
+
+            var preview = new PrintPreviewWindow(doc, chatTitle, _userName, rows.Count,
+                options.IncludeFiles, options.UseWatermark)
+            { Owner = owner };
+            preview.ShowDialog();
+
+            if (preview.Result != PrintPreviewResult.BackToOptions) return;
+            // BackToOptions: цикл повторно открывает настройки — контролы окна хранят прошлый выбор
+        }
+    }
+
+    private void SaveXps(string chatTitle, IReadOnlyList<ChatExportRow> rows, FlowDocument doc,
+        bool includeFiles, bool useWatermark)
+    {
+        var xpsDlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "Сохранить как XPS (PDF-альтернатива)",
+            Filter = "Документ XPS (*.xps)|*.xps",
+            FileName = PathSanitizer.SanitizeFileName($"chat-{DateTime.Now:yyyyMMdd-HHmm}", "chat") + ".xps"
+        };
+        if (xpsDlg.ShowDialog() != true) return;
+
+        doc.PageWidth = 793.7;  // A4 96dpi
+        doc.PageHeight = 1122.5;
+        var xpsPaginator = new PageNumberPaginator(((IDocumentPaginatorSource)doc).DocumentPaginator)
+        {
+            PageSize = new Size(doc.PageWidth, doc.PageHeight)
+        };
+        using var xps = new System.Windows.Xps.Packaging.XpsDocument(
+            xpsDlg.FileName, FileAccess.ReadWrite);
+        var xpsWriter = System.Windows.Xps.Packaging.XpsDocument.CreateXpsDocumentWriter(xps);
+        xpsWriter.Write(xpsPaginator);
+
+        Log.Information("Chat saved to XPS {File} rows={Rows}", xpsDlg.FileName, rows.Count);
+        Log.ForContext("Audit", true).Information(
+            "AUDIT {Action} user={User} chat={Chat} pages={Pages} rows={Rows} includeFiles={IncludeFiles} watermark={Watermark} file={File} success=true",
+            "PrintXps", _userName, chatTitle, xpsPaginator.PageCount, rows.Count,
+            includeFiles, useWatermark, Path.GetFileName(xpsDlg.FileName));
+
+        MessageBox.Show($"Сохранено: {xpsDlg.FileName}", "Экспорт",
+            MessageBoxButton.OK, MessageBoxImage.Information);
+    }
+
+    private void Print(string chatTitle, IReadOnlyList<ChatExportRow> rows, FlowDocument doc,
+        bool includeFiles, bool useWatermark)
+    {
+        var printDialog = new PrintDialog();
+        if (printDialog.ShowDialog() != true) return;
+
+        doc.PageWidth = printDialog.PrintableAreaWidth;
+        doc.PageHeight = printDialog.PrintableAreaHeight;
+        var paginator = new PageNumberPaginator(((IDocumentPaginatorSource)doc).DocumentPaginator)
+        {
+            PageSize = new Size(printDialog.PrintableAreaWidth, printDialog.PrintableAreaHeight)
+        };
+
+        // Отправка на печать через XpsDocumentWriter (WPF): FlowDocument → paginator → XPS-поток принтера.
+        // PrintDialog используется только для выбора принтера и параметров.
+        PrintQueue? queue = printDialog.PrintQueue;
+        var writer = queue != null
+            ? PrintQueue.CreateXpsDocumentWriter(queue)
+            : PrintQueue.CreateXpsDocumentWriter(queue)!;
+
+        if (printDialog.PrintTicket != null)
+            writer.Write(paginator, printDialog.PrintTicket);
+        else
+            writer.Write(paginator);
+
+        string printerName = queue?.Name ?? "Unknown";
+        Log.Information("Chat printed via XpsDocumentWriter {Chat} printer={Printer} pages={Pages} rows={Rows}",
+            chatTitle, printerName, paginator.PageCount, rows.Count);
+        Log.ForContext("Audit", true).Information(
+            "AUDIT {Action} user={User} chat={Chat} printer={Printer} pages={Pages} rows={Rows} includeFiles={IncludeFiles} watermark={Watermark} success=true",
+            "PrintChat", _userName, chatTitle, printerName, paginator.PageCount, rows.Count,
+            includeFiles, useWatermark);
+    }
+
+    // ---------- Построение документа ----------
 
     /// <summary>Построение FlowDocument: шапка + строки + фон-водяной знак (текст по умолчанию).</summary>
     public FlowDocument BuildDocument(string chatTitle, IReadOnlyList<ChatExportRow> rows, string? watermarkText)

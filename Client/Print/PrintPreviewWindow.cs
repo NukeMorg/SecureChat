@@ -10,8 +10,16 @@ using Serilog;
 
 namespace SecureChat.Client.Print;
 
+/// <summary>Чем закончился предпросмотр печати: закрыт, выполнена печать или возврат в настройки.</summary>
+public enum PrintPreviewResult
+{
+    Closed,
+    Printed,
+    BackToOptions
+}
+
 /// <summary>
-/// Предпросмотр печати: FlowDocument в просмотрщике + кнопка печати.
+/// Предпросмотр печати: FlowDocument в просмотрщике + кнопки «Назад» (возврат к настройкам) и «Печать».
 /// </summary>
 public class PrintPreviewWindow : Window
 {
@@ -23,6 +31,9 @@ public class PrintPreviewWindow : Window
     private readonly int _rowsCount;
     private readonly bool _includeFiles;
     private readonly bool _useWatermark;
+
+    /// <summary>Результат закрытия: Closed по умолчанию, Printed после печати, BackToOptions по кнопке «Назад».</summary>
+    public PrintPreviewResult Result { get; private set; } = PrintPreviewResult.Closed;
 
     public PrintPreviewWindow(FlowDocument doc, string title,
         string userName = "", int rowsCount = 0, bool includeFiles = false, bool useWatermark = false)
@@ -37,6 +48,20 @@ public class PrintPreviewWindow : Window
         Width = 820;
         Height = 620;
 
+        var backButton = new Button
+        {
+            Content = "← Назад",
+            Width = 90,
+            Height = 26,
+            Margin = new Thickness(8, 8, 0, 8),
+            ToolTip = "Вернуться к настройкам печати"
+        };
+        backButton.Click += (_, _) =>
+        {
+            Result = PrintPreviewResult.BackToOptions;
+            Close();
+        };
+
         var printButton = new Button
         {
             Content = "Печать...",
@@ -46,10 +71,18 @@ public class PrintPreviewWindow : Window
         };
         printButton.Click += PrintButton_Click;
 
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right
+        };
+        buttons.Children.Add(backButton);
+        buttons.Children.Add(printButton);
+
         var viewer = new FlowDocumentScrollViewer { Document = doc };
         var panel = new DockPanel();
-        DockPanel.SetDock(printButton, Dock.Bottom);
-        panel.Children.Add(printButton);
+        DockPanel.SetDock(buttons, Dock.Bottom);
+        panel.Children.Add(buttons);
         panel.Children.Add(viewer);
         Content = panel;
     }
@@ -82,6 +115,8 @@ public class PrintPreviewWindow : Window
             "AUDIT {Action} user={User} chat={Chat} printer={Printer} pages={Pages} rows={Rows} includeFiles={IncludeFiles} watermark={Watermark} success=true",
             "PrintChatFromPreview", _userName, _title, printerName, paginator.PageCount, _rowsCount,
             _includeFiles, _useWatermark);
+
+        Result = PrintPreviewResult.Printed;
+        Close();
     }
 }
-

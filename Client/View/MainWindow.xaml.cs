@@ -1,21 +1,12 @@
 ﻿using System;
 using System.ComponentModel;
-using System.Globalization;
-using System.IO;
-using System.Printing;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Documents;
 using System.Windows.Input;
-using System.Windows.Xps;
 using KeyEventArgs = System.Windows.Input.KeyEventArgs;
-using Size = System.Windows.Size;
 using SecureChat.Client.Models;
 using SecureChat.Client.Print;
-using SecureChat.Client.Services;
-using SecureChat.Client.View;
 using SecureChat.Client.ViewModels;
-using SecureChat.Core;
 using Serilog;
 
 namespace SecureChat.Client;
@@ -106,111 +97,9 @@ public partial class MainWindow : Window
         }
         var fileRows = _vm.CollectCurrentChatFileRows();
 
-        string chatTitle = _vm.GetChatTitle();
-
-        var options = new PrintOptionsWindow { Owner = this };
-        if (options.ShowDialog() != true) return;
-
-        var rows = PrintOptionsWindow.CollectRows(textRows, fileRows, options.IncludeFiles);
-        if (rows.Count == 0)
-        {
-            MessageBox.Show("В чате нет сообщений для печати.", "Печать",
-                MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-
-        // Автоматический вывод отчёта и статистики в консоль при печати
-        try
-        {
-            var stats = ChatAggregator.Aggregate(rows);
-            ConsoleOutput.Show(TextStatsRenderer.BuildReport(stats));
-            Log.Information("Chat printed report to console rows={Count}", rows.Count);
-        }
-        catch (Exception ex)
-        {
-            Log.Warning(ex, "Auto console output on print failed");
-        }
-
-        var watermarkOptions = options.BuildWatermarkOptions();
-
+        // Весь поток (настройки → предпросмотр с «Назад» → печать/XPS) — в PrintService
         var service = new PrintService(_vm.UserName);
-        var doc = service.BuildDocument(chatTitle, rows, watermarkOptions);
-
-        if (options.StartPreview)
-        {
-            new PrintPreviewWindow(doc, chatTitle, _vm.UserName, rows.Count, options.IncludeFiles, options.UseWatermark)
-            {
-                Owner = this
-            }.Show();
-
-            Log.Information("Chat print preview opened {Chat} rows={Rows}", chatTitle, rows.Count);
-            Log.ForContext("Audit", true).Information(
-                "AUDIT {Action} user={User} chat={Chat} rows={Rows} includeFiles={IncludeFiles} watermark={Watermark} success=true",
-                "PrintPreview", _vm.UserName, chatTitle, rows.Count, options.IncludeFiles, options.UseWatermark);
-            return;
-        }
-
-        if (options.SaveXps)
-        {
-            var xpsDlg = new Microsoft.Win32.SaveFileDialog
-            {
-                Title = "Сохранить как XPS (PDF-альтернатива)",
-                Filter = "Документ XPS (*.xps)|*.xps",
-                FileName = PathSanitizer.SanitizeFileName($"chat-{DateTime.Now:yyyyMMdd-HHmm}", "chat") + ".xps"
-            };
-            if (xpsDlg.ShowDialog() != true) return;
-
-            doc.PageWidth = 793.7;  // A4 96dpi
-            doc.PageHeight = 1122.5;
-            var xpsPaginator = new PageNumberPaginator(((IDocumentPaginatorSource)doc).DocumentPaginator)
-            {
-                PageSize = new Size(doc.PageWidth, doc.PageHeight)
-            };
-            using var xps = new System.Windows.Xps.Packaging.XpsDocument(
-                xpsDlg.FileName, FileAccess.ReadWrite);
-            var xpsWriter = System.Windows.Xps.Packaging.XpsDocument.CreateXpsDocumentWriter(xps);
-            xpsWriter.Write(xpsPaginator);
-
-            Log.Information("Chat saved to XPS {File} rows={Rows}", xpsDlg.FileName, rows.Count);
-            Log.ForContext("Audit", true).Information(
-                "AUDIT {Action} user={User} chat={Chat} pages={Pages} rows={Rows} includeFiles={IncludeFiles} watermark={Watermark} file={File} success=true",
-                "PrintXps", _vm.UserName, chatTitle, xpsPaginator.PageCount, rows.Count,
-                options.IncludeFiles, options.UseWatermark, Path.GetFileName(xpsDlg.FileName));
-
-            MessageBox.Show($"Сохранено: {xpsDlg.FileName}", "Экспорт",
-                MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-
-        var printDialog = new PrintDialog();
-        if (printDialog.ShowDialog() != true) return;
-
-        doc.PageWidth = printDialog.PrintableAreaWidth;
-        doc.PageHeight = printDialog.PrintableAreaHeight;
-        var paginator = new PageNumberPaginator(((IDocumentPaginatorSource)doc).DocumentPaginator)
-        {
-            PageSize = new Size(printDialog.PrintableAreaWidth, printDialog.PrintableAreaHeight)
-        };
-
-        // Отправка на печать через XpsDocumentWriter (WPF): FlowDocument → paginator → XPS-поток принтера.
-        // PrintDialog используется только для выбора принтера и параметров.
-        PrintQueue? queue = printDialog.PrintQueue;
-        var writer = queue != null
-            ? PrintQueue.CreateXpsDocumentWriter(queue)
-            : PrintQueue.CreateXpsDocumentWriter(queue)!;
-
-        if (printDialog.PrintTicket != null)
-            writer.Write(paginator, printDialog.PrintTicket);
-        else
-            writer.Write(paginator);
-
-        string printerName = queue?.Name ?? "Unknown";
-        Log.Information("Chat printed via XpsDocumentWriter {Chat} printer={Printer} pages={Pages} rows={Rows}",
-            chatTitle, printerName, paginator.PageCount, rows.Count);
-        Log.ForContext("Audit", true).Information(
-            "AUDIT {Action} user={User} chat={Chat} printer={Printer} pages={Pages} rows={Rows} includeFiles={IncludeFiles} watermark={Watermark} success=true",
-            "PrintChat", _vm.UserName, chatTitle, printerName, paginator.PageCount, rows.Count,
-            options.IncludeFiles, options.UseWatermark);
+        service.RunChatPrintFlow(this, _vm.GetChatTitle(), textRows, fileRows);
     }
 
     private void Window_Closing(object? sender, CancelEventArgs e) => _ = _vm.OnWindowClosingAsync();
