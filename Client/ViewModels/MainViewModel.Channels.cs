@@ -28,36 +28,30 @@ public partial class MainViewModel
         var list = await _network.GetChannelsAsync();
         if (list == null) return;
 
-        string? selectedChannelId = (SelectedChat as ChannelItem)?.Id;
-        _channels.Clear();
+        // Список обновляется на месте, а не пересоздаётся: существующие ChannelItem сохраняют
+        // счётчик непрочитанных и остаются живыми ссылками (выбранный чат, открытое окно участников)
+        var existing = _channels.ToDictionary(c => c.Id);
+        var ordered = new List<ChannelItem>(list.Channels.Count);
         foreach (var c in list.Channels)
         {
-            string ownerText = string.IsNullOrWhiteSpace(c.OwnerUsername)
-                ? c.OwnerDisplayName
-                : $"{c.OwnerDisplayName} (@{c.OwnerUsername})";
-            string roleSuffix = c.MyRole switch
+            if (!existing.Remove(c.Id, out var item))
             {
-                "Owner" => " · вы: владелец",
-                "Admin" => " · вы: админ",
-                _ => ""
-            };
-            _channels.Add(new ChannelItem
-            {
-                Id = c.Id,
-                Name = c.Name,
-                OwnerId = c.OwnerId,
-                IsOwner = c.OwnerId == _clientId,
-                Type = c.Type,
-                MyRole = c.MyRole,
-                Subtitle = $"{ChannelKindLabel(c.Type)} · {c.MembersCount} участн. · владелец: {ownerText}{roleSuffix}"
-            });
+                item = new ChannelItem();
+                _channels.Add(item);
+            }
+            ApplyChannelDto(item, c);
+            ordered.Add(item);
+        }
+        foreach (var left in existing.Values) // каналы, из которых нас исключили
+            _channels.Remove(left);
+
+        // порядок — как на сервере (по имени): новый канал встаёт на своё место
+        for (int i = 0; i < ordered.Count; i++)
+        {
+            int at = _channels.IndexOf(ordered[i]);
+            if (at != i) _channels.Move(at, i);
         }
 
-        if (selectedChannelId != null)
-        {
-            var match = _channels.FirstOrDefault(c => c.Id == selectedChannelId);
-            if (match != null) SelectedChat = match;
-        }
         UpdateChannelPermissions();
 
         // Восстанавливаем GroupKey для каналов/групп после перезапуска клиента,
@@ -69,6 +63,27 @@ public partial class MainViewModel
         }
     }
 
+    /// <summary>Данные серверного DTO в элементе списка (создание и обновление на месте — одна логика подписи).</summary>
+    private void ApplyChannelDto(ChannelItem item, ChannelDto c)
+    {
+        string ownerText = string.IsNullOrWhiteSpace(c.OwnerUsername)
+            ? c.OwnerDisplayName
+            : $"{c.OwnerDisplayName} (@{c.OwnerUsername})";
+        string roleSuffix = c.MyRole switch
+        {
+            "Owner" => " · вы: владелец",
+            "Admin" => " · вы: админ",
+            _ => ""
+        };
+        item.Id = c.Id;
+        item.Name = c.Name;
+        item.OwnerId = c.OwnerId;
+        item.IsOwner = c.OwnerId == _clientId;
+        item.Type = c.Type;
+        item.MyRole = c.MyRole;
+        item.Subtitle = $"{ChannelKindLabel(c.Type)} · {c.MembersCount} участн. · владелец: {ownerText}{roleSuffix}";
+    }
+
     /// <summary>Подпись вида чата для списка: «Канал» (трансляция) или «Группа».</summary>
     private static string ChannelKindLabel(string type) => type == "Channel"
         ? LocalizationSource.Get("ChannelKindChannel")
@@ -77,8 +92,8 @@ public partial class MainViewModel
     // ---------- Права на выбранный чат ----------
 
     /// <summary>
-    /// Выбранный канал: после RefreshChannelsAsync список пересоздаётся, поэтому
-    /// берём актуальный экземпляр из _channels по Id (SelectedChat может ссылаться на старый).
+    /// Выбранный канал: берём актуальный экземпляр из _channels по Id — список обновляется
+    /// на месте, но SelectedChat может остаться на удалённом из списка элементе.
     /// </summary>
     private ChannelItem? GetSelectedChannel() =>
         SelectedChat is ChannelItem selected

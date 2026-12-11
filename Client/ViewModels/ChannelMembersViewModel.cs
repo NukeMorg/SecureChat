@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Linq;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -62,7 +63,10 @@ public partial class ChannelMembersViewModel : ObservableObject
         ? "Канал-трансляция: писать могут владелец и администраторы"
         : "Группа: писать могут все участники; администраторы управляют составом и удаляют сообщения";
 
+    /// <summary>Управление составом: владелец, админ канала (роль Owner|Admin) или серверный Admin.</summary>
     public bool CanManageMembers => _channel.IsChannelManager || _isServerAdmin;
+
+    /// <summary>Назначение/снятие админов: только владелец или серверный Admin (не админ канала).</summary>
     public bool CanAppointAdmins => _channel.IsOwner || _isServerAdmin;
 
     public ObservableCollection<ChannelMemberItem> Members { get; } = new();
@@ -111,6 +115,55 @@ public partial class ChannelMembersViewModel : ObservableObject
             if (!string.IsNullOrWhiteSpace(c.Username))
                 ContactSuggestions.Add("@" + c.Username);
         }
+
+        // роли меняются на лету (SignalR ChannelMemberRoleChanged): права окна и бейджи
+        // участников обновляются сразу, без переоткрытия окна
+        _channel.PropertyChanged += OnChannelPropertyChanged;
+        _network.OnChannelMemberRoleChanged += OnNetworkRoleChanged;
+    }
+
+    /// <summary>Отписка от событий — вызывается окном при закрытии (ViewModel живёт, пока окно открыто).</summary>
+    public void Detach()
+    {
+        _channel.PropertyChanged -= OnChannelPropertyChanged;
+        _network.OnChannelMemberRoleChanged -= OnNetworkRoleChanged;
+    }
+
+    /// <summary>Права зависят от роли канала: смена MyRole (в том числе в MainViewModel) сразу пересчитывает их.</summary>
+    private void OnChannelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ChannelItem.MyRole)) NotifyRightsChanged();
+    }
+
+    private void OnNetworkRoleChanged(ChannelMemberRoleChangedPayload p)
+    {
+        if (p.ChannelId != _channel.Id) return;
+        // события сети приходят из фоновых потоков — коллекцию и уведомления меняем на потоке UI
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher == null || dispatcher.CheckAccess()) ApplyRoleChange(p);
+        else dispatcher.Invoke(() => ApplyRoleChange(p));
+    }
+
+    private void ApplyRoleChange(ChannelMemberRoleChangedPayload p)
+    {
+        if (p.UserId == _selfUserId && _channel.MyRole != p.Role)
+            _channel.MyRole = p.Role;            // → OnChannelPropertyChanged → права окна
+
+        var member = Members.FirstOrDefault(m => m.UserId == p.UserId);
+        if (member != null && member.Role != p.Role)
+        {
+            member.Role = p.Role;                // бейдж «Владелец»/«Админ»/«Участник» обновляется сам
+            NotifyRightsChanged();               // CanRemoveSelected зависит от роли выбранного
+        }
+    }
+
+    private void NotifyRightsChanged()
+    {
+        OnPropertyChanged(nameof(CanManageMembers));
+        OnPropertyChanged(nameof(CanAppointAdmins));
+        OnPropertyChanged(nameof(CanToggleAdminSelected));
+        OnPropertyChanged(nameof(CanRemoveSelected));
+        OnPropertyChanged(nameof(ToggleAdminButtonText));
     }
 
     public async Task LoadAsync()

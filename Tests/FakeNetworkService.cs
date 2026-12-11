@@ -27,6 +27,9 @@ public sealed class FakeNetworkService : INetworkService
     /// <summary>Ответ на GetChannelMembersAsync (null — участник недоступен).</summary>
     public ChannelMembersPayload? ChannelMembersResponse { get; set; }
 
+    /// <summary>Ответ на GetChannelsAsync (null — сервер не ответил).</summary>
+    public ChannelListPayload? ChannelsResponse { get; set; }
+
     public List<GroupKeyDeliveryPayload> SentGroupKeyDeliveries { get; } = new();
     public List<ChannelKeyRotatedPayload> SentKeyRotations { get; } = new();
     public List<SendMessagePayload> SentMessages { get; } = new();
@@ -154,7 +157,7 @@ public sealed class FakeNetworkService : INetworkService
 
     public Task<CreateChannelResponsePayload?> CreateChannelAsync(CreateChannelPayload payload) =>
         Task.FromResult<CreateChannelResponsePayload?>(null);
-    public Task<ChannelListPayload?> GetChannelsAsync() => Task.FromResult<ChannelListPayload?>(null);
+    public Task<ChannelListPayload?> GetChannelsAsync() => Task.FromResult(ChannelsResponse);
 
     public Task<ChannelMembersPayload?> GetChannelMembersAsync(JoinChannelPayload payload) =>
         Task.FromResult(ChannelMembersResponse);

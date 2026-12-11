@@ -29,6 +29,9 @@ public partial class ChannelMembersWindow : Window
         if (onMembershipChanged != null)
             _vm.MembershipChanged += (_, _) => onMembershipChanged();
 
+        // подписки VM на события сети живут только пока окно открыто
+        Closed += (_, _) => _vm.Detach();
+
         Loaded += async (_, _) => await _vm.LoadAsync();
     }
 }

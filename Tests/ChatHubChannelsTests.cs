@@ -180,4 +180,89 @@ public class ChatHubChannelsTests : DatabaseTestBase
             Convert.FromBase64String(dto.Tag!)));
         Assert.Equal("Сообщение до рестарта", restoredText);
     }
+
+    // ---------- Права админа канала: владелец назначает → админ действует, иерархия соблюдена ----------
+
+    [Fact]
+    public async Task ChannelAdmin_AppointedByOwner_CanPostAndManageMembers_ButCannotRemoveOwner()
+    {
+        int ownerId = RegisterTestUser("adm-owner@test.local", name: "Owner", username: "adm_owner");
+        int adminId = RegisterTestUser("adm-admin@test.local", name: "Admin", username: "adm_admin");
+        int plainId = RegisterTestUser("adm-plain@test.local", name: "Plain", username: "adm_plain");
+        int extraId = RegisterTestUser("adm-extra@test.local", name: "Extra", username: "extra_user");
+
+        // канал-трансляция: публиковать могут только владелец и админы
+        string channelId = Channels.CreateChannel("Права админа", ownerId, "Channel")!;
+        Channels.AddChannelMemberToChannel(channelId, adminId);
+        Channels.AddChannelMemberToChannel(channelId, plainId);
+
+        var (ownerHub, ownerClients, _, _) = CreateHub("conn-owner", ownerId);
+        var (adminHub, adminClients, _, _) = CreateHub("conn-admin", adminId);
+
+        SendChannelMessagePayload Message(string id) => new()
+        {
+            ChannelId = channelId,
+            MessageId = id,
+            ChainIteration = 0,
+            EncryptedData = new EncryptedData { Nonce = "n", Ciphertext = "c", Tag = "t" },
+            ContentType = "Text"
+        };
+
+        // 1. До назначения участник — не менеджер: публикация и управление составом запрещены
+        await adminHub.SendChannelMessage(Message("adm-before-appointment"));
+        var rejected = Assert.Single(adminClients.CallerProxy.Sent, s => s.Method == "Error");
+        Assert.Equal("Forbidden", Assert.IsType<SimpleStatusPayload>(rejected.Args[0]).Status);
+        Assert.Equal("Forbidden", (await adminHub.AddChannelMember(
+            new AddChannelMemberPayload { ChannelId = channelId, Username = "extra_user" })).Status);
+        int errorsBeforeAppointment = adminClients.CallerProxy.Sent.Count(s => s.Method == "Error");
+
+        // 2. Владелец назначает участника админом: роль сохранена, событие ушло в группу канала
+        var appoint = await ownerHub.SetChannelMemberRole(
+            new SetChannelMemberRolePayload { ChannelId = channelId, UserId = adminId, Role = "Admin" });
+        Assert.Equal("Ok", appoint.Status);
+        Assert.Equal("Admin", Channels.GetChannelMemberRole(channelId, adminId));
+        var roleEvent = Assert.Single(ownerClients.GroupProxies[channelId].Sent, s => s.Method == "ChannelMemberRoleChanged");
+        Assert.Equal(adminId, Assert.IsType<ChannelMemberRoleChangedPayload>(roleEvent.Args[0]).UserId);
+
+        // 3. Админ публикует в канале-трансляции: сообщение сохранено и разослано участникам
+        const string adminMessageId = "adm-after-appointment";
+        await adminHub.SendChannelMessage(Message(adminMessageId));
+        Assert.Equal(errorsBeforeAppointment, adminClients.CallerProxy.Sent.Count(s => s.Method == "Error"));
+        var (history, _) = Messages.GetChannelHistoryPage(channelId, null, 50);
+        Assert.Contains(history, m => m.MessageId == adminMessageId && m.SenderId == adminId);
+        Assert.Contains(adminClients.GroupProxies[channelId].Sent, s => s.Method == "IncomingChannelMessage");
+
+        // 4. Админ добавляет обычного участника...
+        var add = await adminHub.AddChannelMember(
+            new AddChannelMemberPayload { ChannelId = channelId, Username = "extra_user" });
+        Assert.Equal("Ok", add.Status);
+        Assert.True(Channels.IsChannelMember(channelId, extraId));
+
+        // 5. ...и удаляет его
+        var remove = await adminHub.RemoveChannelMember(
+            new RemoveChannelMemberPayload { ChannelId = channelId, UserId = extraId });
+        Assert.Equal("Ok", remove.Status);
+        Assert.False(Channels.IsChannelMember(channelId, extraId));
+
+        // 6. Владельца удалить нельзя даже админу канала
+        var removeOwner = await adminHub.RemoveChannelMember(
+            new RemoveChannelMemberPayload { ChannelId = channelId, UserId = ownerId });
+        Assert.Equal("CannotRemoveOwner", removeOwner.Status);
+        Assert.True(Channels.IsChannelMember(channelId, ownerId));
+
+        // 7. Критичные действия остаются за владельцем: назначение админов и удаление канала
+        var appointByAdmin = await adminHub.SetChannelMemberRole(
+            new SetChannelMemberRolePayload { ChannelId = channelId, UserId = plainId, Role = "Admin" });
+        Assert.Equal("Forbidden", appointByAdmin.Status);
+        Assert.Equal("Member", Channels.GetChannelMemberRole(channelId, plainId));
+        var deleteByAdmin = await adminHub.DeleteChannel(new JoinChannelPayload { ChannelId = channelId });
+        Assert.Equal("Forbidden", deleteByAdmin.Status);
+        Assert.True(Channels.ChannelExists(channelId));
+
+        // 8. Обычный участник по-прежнему не управляет составом канала
+        var (plainHub, _, _, _) = CreateHub("conn-plain", plainId);
+        var addByPlain = await plainHub.AddChannelMember(
+            new AddChannelMemberPayload { ChannelId = channelId, Username = "extra_user" });
+        Assert.Equal("Forbidden", addByPlain.Status);
+    }
 }
