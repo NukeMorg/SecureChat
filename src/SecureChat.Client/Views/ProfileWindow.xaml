@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Профиль" Width="340" SizeToContent="Height"
         ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
+        Icon="/Resources/Icon.ico"
         Background="{DynamicResource WindowBackground}"
         Foreground="{DynamicResource ForegroundColor}">
     <StackPanel Margin="18">

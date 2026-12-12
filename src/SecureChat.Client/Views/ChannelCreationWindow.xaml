@@ -4,6 +4,7 @@
         xmlns:conv="clr-namespace:SecureChat.Client.Converters"
         xmlns:loc="clr-namespace:SecureChat.Client"
         Title="{Binding [ChannelDialogTitle], Source={x:Static loc:LocalizationSource.Instance}}"
+        Icon="/Resources/Icon.ico"
         Width="420" Height="560"
         WindowStartupLocation="CenterOwner"
         ResizeMode="NoResize"
