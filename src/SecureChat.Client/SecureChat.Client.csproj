@@ -9,6 +9,9 @@
 		<AssemblyName>Client</AssemblyName>
 		<RootNamespace>SecureChat.Client</RootNamespace>
 
+		<!-- Иконка, встраиваемая в exe (панель задач, проводник, ярлыки) -->
+		<ApplicationIcon>Resources\Icon.ico</ApplicationIcon>
+
 		<!-- Добавлено для исправления зависимостей при публикации -->
 		<RuntimeIdentifier>win-x64</RuntimeIdentifier>
 		<SelfContained>true</SelfContained>
