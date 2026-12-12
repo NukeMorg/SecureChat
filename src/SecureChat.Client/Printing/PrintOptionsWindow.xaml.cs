@@ -15,13 +15,21 @@ public partial class PrintOptionsWindow : Window
 {
     public bool IncludeFiles => IncludeFilesCheck.IsChecked == true;
     public bool UseWatermark => WatermarkCheck.IsChecked == true;
+    public bool IsWatermarkPanelExpanded => WatermarkSettingsPanel.Visibility == Visibility.Visible;
     public bool StartPreview { get; private set; }
     public bool SaveXps { get; private set; }
 
     public PrintOptionsWindow()
+        : this(includeFiles: false, watermark: null, expandWatermarkPanel: false)
+    {
+    }
+
+    public PrintOptionsWindow(bool includeFiles, WatermarkOptions? watermark, bool expandWatermarkPanel = false)
     {
         InitializeComponent();
-        ApplyOptions(WatermarkOptions.LoadSaved());
+        IncludeFilesCheck.IsChecked = includeFiles;
+        ApplyOptions(watermark ?? WatermarkOptions.LoadSaved());
+        WatermarkSettingsPanel.Visibility = expandWatermarkPanel ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ApplyOptions(WatermarkOptions opts)

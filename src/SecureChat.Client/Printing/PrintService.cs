@@ -45,20 +45,31 @@ public class PrintService
 
     /// <summary>
     /// Полный поток печати чата. Настройки и предпросмотр показываются в цикле:
-    /// кнопка «Назад» в предпросмотре повторно открывает PrintOptionsWindow
+    /// кнопка «Назад» в предпросмотре открывает новый экземпляр PrintOptionsWindow
     /// с сохранением всех ранее выбранных параметров и вотермарки.
     /// </summary>
     public void RunChatPrintFlow(Window owner, string chatTitle,
         IReadOnlyList<ChatExportRow> textRows, IReadOnlyList<ChatExportRow>? fileRows)
     {
-        var options = new PrintOptionsWindow { Owner = owner };
+        bool includeFiles = false;
+        WatermarkOptions? watermark = null;
+        bool expandWatermarkPanel = false;
         bool consoleReportShown = false;
 
         while (true)
         {
+            // Закрытое после ShowDialog() окно WPF нельзя показать повторно — каждый шаг цикла создаёт новое окно с прошлым состоянием.
+            var options = new PrintOptionsWindow(includeFiles, watermark, expandWatermarkPanel)
+            {
+                Owner = owner
+            };
             if (options.ShowDialog() != true) return;
 
-            var rows = PrintOptionsWindow.CollectRows(textRows, fileRows, options.IncludeFiles);
+            includeFiles = options.IncludeFiles;
+            watermark = options.BuildWatermarkOptions();
+            expandWatermarkPanel = options.IsWatermarkPanelExpanded;
+
+            var rows = PrintOptionsWindow.CollectRows(textRows, fileRows, includeFiles);
             if (rows.Count == 0)
             {
                 MessageBox.Show("В чате нет сообщений для печати.", "Печать",
@@ -82,31 +93,30 @@ public class PrintService
                 }
             }
 
-            var doc = BuildDocument(chatTitle, rows, options.BuildWatermarkOptions());
+            var doc = BuildDocument(chatTitle, rows, watermark);
 
             if (options.SaveXps)
             {
-                SaveXps(chatTitle, rows, doc, options.IncludeFiles, options.UseWatermark);
+                SaveXps(chatTitle, rows, doc, includeFiles, options.UseWatermark);
                 return;
             }
             if (!options.StartPreview)
             {
-                Print(chatTitle, rows, doc, options.IncludeFiles, options.UseWatermark);
+                Print(chatTitle, rows, doc, includeFiles, options.UseWatermark);
                 return;
             }
 
             Log.Information("Chat print preview opened {Chat} rows={Rows}", chatTitle, rows.Count);
             Log.ForContext("Audit", true).Information(
                 "AUDIT {Action} user={User} chat={Chat} rows={Rows} includeFiles={IncludeFiles} watermark={Watermark} success=true",
-                "PrintPreview", _userName, chatTitle, rows.Count, options.IncludeFiles, options.UseWatermark);
+                "PrintPreview", _userName, chatTitle, rows.Count, includeFiles, options.UseWatermark);
 
             var preview = new PrintPreviewWindow(doc, chatTitle, _userName, rows.Count,
-                options.IncludeFiles, options.UseWatermark)
+                includeFiles, options.UseWatermark)
             { Owner = owner };
             preview.ShowDialog();
 
             if (preview.Result != PrintPreviewResult.BackToOptions) return;
-            // BackToOptions: цикл повторно открывает настройки — контролы окна хранят прошлый выбор
         }
     }
 

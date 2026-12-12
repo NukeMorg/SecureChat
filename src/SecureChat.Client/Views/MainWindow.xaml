@@ -197,28 +197,6 @@
                 <MenuItem Header="{Binding [MiWord], Source={x:Static local:LocalizationSource.Instance}}" Command="{Binding ExportWordCommand}"/>
             </MenuItem>
 
-            <!-- Каналы: создание доступно всем; управление участниками — менеджерам выбранного канала -->
-            <MenuItem Header="{Binding [MenuChannels], Source={x:Static local:LocalizationSource.Instance}}">
-                <MenuItem Header="{Binding [MiCreateChannel], Source={x:Static local:LocalizationSource.Instance}}"
-                          Command="{Binding CreateChannelCommand}"/>
-                <MenuItem Header="{Binding [MiChannelMembers], Source={x:Static local:LocalizationSource.Instance}}"
-                          Command="{Binding ManageChannelMembersCommand}"
-                          Visibility="{Binding IsChannelSelected, Converter={StaticResource BoolToVisibilityConverter}}"/>
-                <MenuItem Header="{Binding [MiAddMember], Source={x:Static local:LocalizationSource.Instance}}"
-                          Command="{Binding AddChannelMemberCommand}"
-                          Visibility="{Binding CanManageSelectedChannel, Converter={StaticResource BoolToVisibilityConverter}}"/>
-                <MenuItem Header="{Binding [MiRemoveMember], Source={x:Static local:LocalizationSource.Instance}}"
-                          Command="{Binding RemoveChannelMemberCommand}"
-                          Visibility="{Binding CanManageSelectedChannel, Converter={StaticResource BoolToVisibilityConverter}}"/>
-                <MenuItem Header="{Binding [MiAppointAdmin], Source={x:Static local:LocalizationSource.Instance}}"
-                          Command="{Binding AppointChannelAdminCommand}"
-                          Visibility="{Binding CanAppointAdmins, Converter={StaticResource BoolToVisibilityConverter}}"/>
-                <MenuItem Header="{Binding [MiRevokeAdmin], Source={x:Static local:LocalizationSource.Instance}}"
-                          Command="{Binding RevokeChannelAdminCommand}"
-                          Visibility="{Binding CanAppointAdmins, Converter={StaticResource BoolToVisibilityConverter}}"/>
-                <Separator/>
-                <MenuItem Header="{Binding [MiRefreshChannels], Source={x:Static local:LocalizationSource.Instance}}" Command="{Binding RefreshChannelsListCommand}"/>
-            </MenuItem>
 
             <!-- Справка -->
             <MenuItem Header="{Binding [MenuHelp], Source={x:Static local:LocalizationSource.Instance}}">
