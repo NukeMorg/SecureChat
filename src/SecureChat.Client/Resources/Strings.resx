@@ -96,4 +96,12 @@
   <data name="ParticipantsLabel" xml:space="preserve"><value>Участники (выберите из списка или найдите по имени/@username):</value></data>
   <data name="BtnCreate" xml:space="preserve"><value>Создать</value></data>
   <data name="BtnCancel" xml:space="preserve"><value>Отмена</value></data>
+  <data name="AboutText" xml:space="preserve"><value>SecureChat Enterprise v2.0
+
+Корпоративный мессенджер со сквозным шифрованием (E2EE).
+
+• Транспорт: SignalR (/hub) с авто-переподключением и статусами доставки (✓ / ✓✓)
+• Криптография: RSA-2048 + AES-256-GCM (Direct) и Sender Keys ratchet на HMAC-SHA256 (группы и каналы)
+• Возможности: личные чаты по @username, группы и каналы-трансляции, E2E-файлы до 25 МБ, ответы/правка/удаление, поиск, экспорт в Excel/Word и печать/XPS с водяным знаком
+• Безопасность: JWT-сессии, DPAPI-защита локальных секретов, аудит действий, темы оформления и языки (RU / EN)</value></data>
 </root>

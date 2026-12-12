@@ -415,8 +415,9 @@ public partial class MainViewModel
     [RelayCommand]
     private void ShowAbout()
     {
-        _dialogs.ShowInfo("SecureChat Enterprise v2.0\n\nКорпоративный мессенджер на WebSocket со сквозным шифрованием (RSA-2048 + AES-256-GCM).",
-            "О программе");
+        _dialogs.ShowInfo(
+            LocalizationSource.Get("AboutText"),
+            LocalizationSource.Get("MiAbout"));
     }
 
     [RelayCommand]

@@ -96,4 +96,12 @@
   <data name="ParticipantsLabel" xml:space="preserve"><value>Participants (select from the list or search by name/@username):</value></data>
   <data name="BtnCreate" xml:space="preserve"><value>Create</value></data>
   <data name="BtnCancel" xml:space="preserve"><value>Cancel</value></data>
+  <data name="AboutText" xml:space="preserve"><value>SecureChat Enterprise v2.0
+
+Corporate messenger with end-to-end encryption (E2EE).
+
+• Transport: SignalR (/hub) with automatic reconnect and delivery receipts (✓ / ✓✓)
+• Cryptography: RSA-2048 + AES-256-GCM (Direct) and HMAC-SHA256 Sender Keys ratchet (groups &amp; channels)
+• Features: direct chats by @username, groups and broadcast channels, E2E files up to 25 MB, replies/edit/delete, search, Excel/Word export, and print/XPS with custom watermark
+• Security: JWT sessions, DPAPI protection for local secrets, audit log, Dark/Light themes, and RU/EN localization</value></data>
 </root>
