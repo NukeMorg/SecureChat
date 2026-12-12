@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+	<PropertyGroup>
+		<!-- net9.0-windows: клиентские сервисы (WPF-типы DialogManager/LocalizationSource) живут в Client (net9.0-windows) -->
+		<TargetFramework>net9.0-windows</TargetFramework>
+		<Nullable>enable</Nullable>
+		<ImplicitUsings>enable</ImplicitUsings>
+		<IsPackable>false</IsPackable>
+		<RootNamespace>SecureChat.Tests</RootNamespace>
+		<IsPublishable>false</IsPublishable>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<FrameworkReference Include="Microsoft.AspNetCore.App" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<PackageReference Include="Microsoft.AspNetCore.SignalR.Client" Version="9.0.0" />
+		<PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+		<PackageReference Include="xunit" Version="2.9.2" />
+		<PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<ProjectReference Include="..\..\src\SecureChat.Core\SecureChat.Core.csproj" />
+		<ProjectReference Include="..\..\src\SecureChat.Crypto\SecureChat.Crypto.csproj" />
+		<ProjectReference Include="..\..\src\SecureChat.Export\SecureChat.Export.csproj" />
+		<ProjectReference Include="..\..\src\SecureChat.Security\SecureChat.Security.csproj" />
+		<ProjectReference Include="..\..\src\SecureChat.Server\SecureChat.Server.csproj" />
+		<ProjectReference Include="..\..\src\SecureChat.Client\SecureChat.Client.csproj" />
+	</ItemGroup>
+</Project>
